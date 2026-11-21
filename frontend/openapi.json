@@ -478,6 +478,65 @@
         }
       }
     },
+    "/api/copilot/interrupts/{interrupt_id}/resume": {
+      "post": {
+        "tags": [
+          "copilot"
+        ],
+        "summary": "Resume",
+        "description": "Approve or Reject the write a paused turn asked for. Approve runs it, Reject tells the Copilot the Advisor\ndeclined. The turn carries on and comes back as the Question's turn does.",
+        "operationId": "resumeCopilotInterrupt",
+        "parameters": [
+          {
+            "name": "interrupt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Interrupt Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Turn"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No paused turn of this Conversation has that id"
+          },
+          "409": {
+            "description": "The paused turn was already decided or cancelled"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/copilot/conversation": {
       "get": {
         "tags": [
@@ -597,7 +656,9 @@
                     "access_denied",
                     "assistant.answered",
                     "assistant.refused",
-                    "assistant.failed"
+                    "assistant.failed",
+                    "assistant.approved",
+                    "assistant.rejected"
                   ],
                   "type": "string"
                 },
@@ -3210,6 +3271,57 @@
         "title": "ConfigUpdate",
         "description": "Partial update: only supplied top-level keys change."
       },
+      "ConfirmCard": {
+        "properties": {
+          "interrupt_id": {
+            "type": "string",
+            "title": "Interrupt Id"
+          },
+          "function": {
+            "type": "string",
+            "title": "Function"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "client_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Name"
+          },
+          "recommendation_id": {
+            "type": "integer",
+            "title": "Recommendation Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          }
+        },
+        "type": "object",
+        "required": [
+          "interrupt_id",
+          "function",
+          "summary",
+          "client_id",
+          "client_name",
+          "recommendation_id",
+          "version"
+        ],
+        "title": "ConfirmCard",
+        "description": "What a paused turn asks the Advisor to approve, as the confirm card shows it. The Client is named only for a role\nthat may read names."
+      },
       "Conversation": {
         "properties": {
           "id": {
@@ -4802,6 +4914,82 @@
         ],
         "title": "Me"
       },
+      "MemoCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "write_memo",
+            "title": "Kind",
+            "default": "write_memo"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "recommendation_id": {
+            "type": "integer",
+            "title": "Recommendation Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "memo_id": {
+            "type": "integer",
+            "title": "Memo Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "claims_total": {
+            "type": "integer",
+            "title": "Claims Total"
+          },
+          "claims_grounded": {
+            "type": "integer",
+            "title": "Claims Grounded"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "recommendation_id",
+          "version",
+          "memo_id",
+          "status",
+          "memo",
+          "created_at",
+          "claims_total",
+          "claims_grounded",
+          "link"
+        ],
+        "title": "MemoCard",
+        "description": "Write advisor memo: the memo just written for the Client's current Recommendation version. Earlier memos are\nkept, and this is the newest."
+      },
       "ModelCard": {
         "properties": {
           "model": {
@@ -5723,6 +5911,23 @@
         ],
         "title": "RestrictionOut"
       },
+      "ResumeIn": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Decision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "ResumeIn"
+      },
       "RiskCard": {
         "properties": {
           "kind": {
@@ -6597,7 +6802,8 @@
           "confidence",
           "passage"
         ],
-        "title": "TiltInsight"
+        "title": "TiltInsight",
+        "description": "An approved Insight behind a Research Tilt, with its Report passage."
       },
       "TiltOut": {
         "properties": {
@@ -6930,11 +7136,19 @@
             "title": "Question"
           },
           "outcome": {
-            "type": "string",
-            "enum": [
-              "answered",
-              "refused",
-              "failed"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "answered",
+                  "refused",
+                  "failed"
+                ]
+              },
+              {
+                "type": "string",
+                "const": "awaiting_approval"
+              }
             ],
             "title": "Outcome"
           },
@@ -7039,6 +7253,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/TradeLinesCard"
+                },
+                {
+                  "$ref": "#/components/schemas/MemoCard"
                 }
               ],
               "discriminator": {
@@ -7050,7 +7267,8 @@
                   "explain_drift": "#/components/schemas/DriftCard",
                   "propose_trade_lines": "#/components/schemas/TradeLinesCard",
                   "suggest_research_tilt": "#/components/schemas/TiltCard",
-                  "who_needs_attention": "#/components/schemas/AttentionCard"
+                  "who_needs_attention": "#/components/schemas/AttentionCard",
+                  "write_memo": "#/components/schemas/MemoCard"
                 }
               }
             },
@@ -7066,6 +7284,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/FocusedClient"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending_interrupt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfirmCard"
               },
               {
                 "type": "null"

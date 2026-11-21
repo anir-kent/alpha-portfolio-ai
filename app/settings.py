@@ -54,6 +54,9 @@ class Settings(BaseSettings):
         default=12,
         description="Model requests one Answer may make, lookups and self-correction included; then it fails",
     )
+    # The Copilot graph's LangGraph checkpoint store: a turn paused for the Advisor's approval resumes from it. It is used
+    # only to pause and resume; Conversations and Audit Events stay the record.
+    copilot_checkpoint_path: str = "data/copilot_checkpoints.sqlite"
     assistant_eval_path: str = "data/assistant_eval.json"  # latest live eval results, shown on the model card
     seed_dir: str = "data/seed"
     cors_origins: list[str] = ["http://localhost:5173"]

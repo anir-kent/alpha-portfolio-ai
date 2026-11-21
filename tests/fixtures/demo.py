@@ -30,6 +30,7 @@ def demo_settings(directory: Path) -> Settings:
         "market_data_snapshot_path": str(directory / "snapshot.json"),
         "seed_dir": str(ROOT / "data" / "seed"),
         "vector_store": "memory",
+        "copilot_checkpoint_path": str(directory / "checkpoints.sqlite"),
     }
     return Settings(_env_file=None, **values)  # `_env_file=None`: a pydantic-settings init option, read no .env
 

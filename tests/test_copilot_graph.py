@@ -30,6 +30,7 @@ def test_the_graph_has_a_node_per_lookup_and_copilot_function_plus_copilot_valid
         "check_suitability",
         "suggest_research_tilt",
         "propose_trade_lines",
+        "write_memo",
     }
     assert nodes == LOOKUPS | functions | {"copilot", "validate", "budget_exhausted"}
 

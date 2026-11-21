@@ -7,9 +7,16 @@ turn's Session. Each tool node goes on to the next pending call's node, or back 
 candidate reply: it ends the turn, sends the model its ungrounded Claims once (the Self-correction edge
 `validate -> copilot`), or rejects a PII reply. The Request budget is the `request_count` in the workflow state,
 checked in the edges into `copilot`.
+
+A Copilot Function that writes (`write_memo`) calls LangGraph's `interrupt()` before it does anything. The graph is
+compiled with a checkpointer, one thread per Conversation, so the paused turn survives the request that paused it:
+`run_assistant` raises `AwaitingApproval` with the confirm payload, and a later call resumes the thread with the
+Advisor's decision. The checkpoint serves only that: it is deleted when the turn ends, whichever way.
 """
 
+import contextvars
 import json
+import weakref
 from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -21,17 +28,22 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolCall, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
+from langgraph.checkpoint.base import BaseCheckpointSaver
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.runtime import Runtime
+from langgraph.types import Command, interrupt
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import screen_context
+from app import audit, grounding, narrative, screen_context
 from app.copilot_cards import (
+    CARDS,
     ClientCandidate,
     ClientChoiceCard,
     DriftCard,
+    MemoCard,
     ResultCard,
     RiskCard,
     SuitabilityCard,
@@ -40,7 +52,8 @@ from app.copilot_cards import (
     TradeLinesCard,
     attention_card,
 )
-from app.db import AnalysisRunRow, ClientRow, LlmExchangeRow, User
+from app.db import AnalysisRunRow, ClientRow, LlmExchangeRow, RecommendationRow, User
+from app.exchanges import ModelLlm
 from app.grounding import ClaimResult
 from app.llm import LlmError, LlmRequest, parse_json_reply
 from app.llm_graph import system_prompt
@@ -105,6 +118,16 @@ def workflow_state(db: Session, focused_client: str | None = None) -> WorkflowSt
     )
 
 
+class PausedState(BaseModel):
+    """A paused turn's working state outside the graph: the figures the Answer may cite, the Trajectory's tool-call steps,
+    the result cards so far and the workflow state."""
+
+    figures: dict[str, float]
+    steps: list[tuple[int, TrajectoryStep]]
+    cards: list[dict]
+    workflow: WorkflowState
+
+
 @dataclass
 class AssistantDeps:
     user: User
@@ -116,6 +139,22 @@ class AssistantDeps:
     steps: list[tuple[int, TrajectoryStep]] = field(default_factory=list)  # each after the model request it followed
     cards: list[ResultCard] = field(default_factory=list)  # the result cards the turn's Copilot Functions produced
     workflow: WorkflowState = field(default_factory=WorkflowState)  # at the start of the turn, then as it ended
+    llm: ModelLlm | None = None  # the pipeline's LLM, for the Copilot Functions that run a pipeline step (write_memo)
+
+    def paused_state(self) -> "PausedState":
+        """What a resume needs of the turn so far, which the graph's own state does not hold."""
+        return PausedState(
+            figures=self.figures,
+            steps=self.steps,
+            cards=[card.model_dump(mode="json") for card in self.cards],
+            workflow=self.workflow,
+        )
+
+    def restore(self, state: "PausedState") -> None:
+        """Carries on a paused turn: its figures, steps and workflow state as they were when it paused."""
+        self.figures.update(state.figures)
+        self.steps[:] = state.steps
+        self.workflow = state.workflow
 
     def add_step(self, step: TrajectoryStep) -> None:
         """`step` follows the latest model request in the summary."""
@@ -666,7 +705,87 @@ def propose_trade_lines(runtime: ToolRuntime[AssistantContext], client_id: str |
     return _function_result(deps, "propose_trade_lines", arguments, card, context, summary)
 
 
-for _function in (explain_drift, check_risk, check_suitability, suggest_research_tilt, propose_trade_lines):
+@tool
+def write_memo(runtime: ToolRuntime[AssistantContext], client_id: str | None = None) -> str:
+    """Copilot Function "Write advisor memo": writes a new advisor memo for the Client's current Recommendation version,
+    through the same memo step and grounding a run uses. It makes no new Recommendation version, and earlier memos are
+    kept. It is a write, so it pauses for the Advisor, who is shown a confirm card and approves or rejects: nothing is
+    written before they approve. If they reject, the result says they declined: carry on without the memo and do not
+    ask again unless they do. If they approve, the Advisor is shown the memo as a card, so say it is ready and what
+    stands out rather than repeat it. Use it when the Advisor asks for a memo or write-up of a Recommendation. {client_arg}
+    Needs a current Recommendation: without one it refuses with `no_recommendation`. Usually follows Propose Trade
+    Lines."""
+    deps = runtime.context.deps
+    found = _client_detail(runtime, "write_memo", client_id, "recommendation:read")
+    if isinstance(found, str):
+        return found
+    detail, arguments = found
+    rec = detail.recommendation
+    if rec is None:
+        return _no_recommendation(deps, "write_memo", arguments)
+    # The graph pauses here, before anything is written. A resume runs this node again from its start, so nothing above
+    # may change anything.
+    decision = interrupt(
+        {
+            "function": "write_memo",
+            "client_id": detail.portfolio_id,
+            "recommendation_id": rec.id,
+            "version": rec.version,
+        }
+    )
+    if decision.get("decision") != "approve":
+        _record(deps, "write_memo", arguments, "declined by the Advisor")
+        return serialise({"declined": True, "message": "The Advisor declined. Nothing was written."})
+    row, llm = deps.db.get(RecommendationRow, rec.id), deps.llm
+    if row is None or llm is None:
+        raise RuntimeError("write_memo needs the Recommendation's row and the pipeline's LLM")
+    # The memo step is its own LLM Graph run, with its own Trajectory anchored by its own Audit Event. It runs in an empty
+    # context so that this turn's capture callback, which the graph run's config hands down, does not record it too.
+    memo = contextvars.Context().run(
+        narrative.generate,
+        deps.db,
+        llm.bind(deps.db),
+        row,
+        actor=audit.Actor.user(deps.user.username, deps.user.role),
+        channel="copilot",
+    )
+    if memo.status != "complete":
+        message = "The memo step failed, so no memo was written. Tell the Advisor, who can ask again."
+        return _refusal(deps, "write_memo", arguments, "memo_failed", message)
+    claims = grounding.summarise(grounding.results_for(deps.db, memo.check_id)) if memo.check_id else {}
+    card = MemoCard(
+        client_id=detail.portfolio_id,
+        recommendation_id=rec.id,
+        version=rec.version,
+        memo_id=memo.id,
+        status="complete",
+        memo=memo.memo,
+        created_at=memo.created_at,
+        claims_total=claims.get("total", 0),
+        claims_grounded=claims.get("grounded", 0),
+        link=f"/portfolios/{detail.portfolio_id}",
+    )
+    deps.cards.append(card)
+    _record(deps, "write_memo", arguments, f"memo written for Recommendation v{rec.version}")
+    return serialise(
+        {
+            "memo_id": memo.id,
+            "recommendation_version": rec.version,
+            "status": memo.status,
+            "claims": claims,
+            "memo_chars": len(memo.memo or ""),
+        }
+    )
+
+
+for _function in (
+    explain_drift,
+    check_risk,
+    check_suitability,
+    suggest_research_tilt,
+    propose_trade_lines,
+    write_memo,
+):
     _function.description = _function.description.replace("{client_arg}", _CLIENT_ARGUMENT)
 
 
@@ -687,6 +806,7 @@ COPILOT_FUNCTIONS = (
     check_suitability,
     suggest_research_tilt,
     propose_trade_lines,
+    write_memo,
 )
 ASSISTANT_TOOLS = (*LOOKUP_TOOLS, *COPILOT_FUNCTIONS)
 TOOLS_BY_NAME = {lookup.name: lookup for lookup in ASSISTANT_TOOLS}
@@ -856,7 +976,7 @@ def budget_exhausted(state: CopilotState) -> dict:
     return {"ending": "budget_exhausted"}
 
 
-def _build_graph():
+def _build_graph(checkpointer: BaseCheckpointSaver | None = None):
     lookups = list(TOOLS_BY_NAME)
     graph = StateGraph(CopilotState, context_schema=AssistantContext).add_node(COPILOT_NODE, copilot)
     for lookup in ASSISTANT_TOOLS:
@@ -869,11 +989,35 @@ def _build_graph():
         .add_conditional_edges(COPILOT_NODE, route_tool_calls, [*lookups, VALIDATE, COPILOT_NODE, BUDGET_EXHAUSTED])
         .add_conditional_edges(VALIDATE, route_validate, [COPILOT_NODE, BUDGET_EXHAUSTED, END])
         .add_edge(BUDGET_EXHAUSTED, END)
-        .compile(name="copilot")
+        .compile(name="copilot", checkpointer=checkpointer)
     )
 
 
-COPILOT = _build_graph()
+COPILOT = _build_graph()  # without a checkpointer: the graph as the diagram shows it
+_GRAPHS: weakref.WeakKeyDictionary[BaseCheckpointSaver, object] = weakref.WeakKeyDictionary()
+
+
+def copilot_graph(checkpointer: BaseCheckpointSaver):
+    """The Copilot graph compiled with `checkpointer`, which a paused turn resumes from. Compiled once per checkpointer."""
+    if checkpointer not in _GRAPHS:
+        _GRAPHS[checkpointer] = _build_graph(checkpointer)
+    return _GRAPHS[checkpointer]
+
+
+@dataclass(frozen=True)
+class Confirm:
+    """What a paused turn asks the Advisor to approve: LangGraph's interrupt id and the payload the node paused with."""
+
+    interrupt_id: str
+    payload: dict
+
+
+class AwaitingApproval(Exception):
+    """The turn paused at a write. Its state is in the checkpoint, and `deps` holds what it had produced so far."""
+
+    def __init__(self, confirm: Confirm):
+        super().__init__(confirm.interrupt_id)
+        self.confirm = confirm
 
 
 def run_assistant(
@@ -882,30 +1026,55 @@ def run_assistant(
     deps: AssistantDeps,
     callbacks: list[BaseCallbackHandler],
     review: Review,
+    *,
+    checkpointer: BaseCheckpointSaver | None = None,
+    thread_id: str = "turn",
+    resume: dict | None = None,
 ) -> dict:
     """The reply object the Assistant graph ends the turn with, which has passed `review` or is the second draft (its
     ungrounded Claims are for the caller to flag). Raises PiiExposed, or BudgetExhausted when the request budget ran
-    out. `callbacks` see every model call, and each call's Graph Node."""
-    state = COPILOT.invoke(
-        {
-            "messages": [HumanMessage(request.user)],
-            "analysis_run": deps.workflow.analysis_run,
-            "focused_client": deps.workflow.focused_client,
-            "result_cards": [],
-            "request_count": 0,
-            "retried": False,
-            "ending": "answer",
-        },
-        {
-            "callbacks": callbacks,
-            "metadata": {"llm_task": request.task, "llm_prompt_version": request.prompt_version},
-            # A backstop only: the budget edge ends the turn first. Each model request is one `copilot` step, one step
-            # per tool call it makes, and `validate`.
-            "recursion_limit": (3 + MAX_CALLS_PER_REPLY) * deps.settings.assistant_request_limit + 5,
-        },
-        context=AssistantContext(model=model, deps=deps, request=request, review=review),
-    )
+    out, or AwaitingApproval when a write paused the turn. `callbacks` see every model call, and each call's Graph Node.
+
+    A new turn starts clean on `thread_id`. With `resume` (the Advisor's decision) the paused turn on that thread
+    carries on instead, with its Request budget and state as they were. The thread's checkpoint is deleted when the
+    turn ends, but not when it pauses."""
+    checkpointer = checkpointer or InMemorySaver()
+    graph = copilot_graph(checkpointer)
+    config: RunnableConfig = {
+        "callbacks": callbacks,
+        "metadata": {"llm_task": request.task, "llm_prompt_version": request.prompt_version},
+        "configurable": {"thread_id": thread_id},
+        # A backstop only: the budget edge ends the turn first. Each model request is one `copilot` step, one step
+        # per tool call it makes, and `validate`.
+        "recursion_limit": (3 + MAX_CALLS_PER_REPLY) * deps.settings.assistant_request_limit + 5,
+    }
+    paused = False
+    try:
+        if resume is None:
+            checkpointer.delete_thread(thread_id)  # nothing of an earlier turn carries into this one
+            graph_input: dict | Command = {
+                "messages": [HumanMessage(request.user)],
+                "analysis_run": deps.workflow.analysis_run,
+                "focused_client": deps.workflow.focused_client,
+                "result_cards": [],
+                "request_count": 0,
+                "retried": False,
+                "ending": "answer",
+            }
+        else:
+            graph_input = Command(resume=resume)
+        state = graph.invoke(
+            graph_input, config, context=AssistantContext(model=model, deps=deps, request=request, review=review)
+        )
+        paused = "__interrupt__" in state
+    finally:
+        if not paused:
+            checkpointer.delete_thread(thread_id)
+    deps.cards = CARDS.validate_python(state["result_cards"])
     deps.workflow = WorkflowState(analysis_run=state["analysis_run"], focused_client=state["focused_client"])
+    if paused:
+        [pending, *_] = state["__interrupt__"]
+        raise AwaitingApproval(Confirm(interrupt_id=pending.id, payload=pending.value))
     if state["ending"] == "pii":
         raise PiiExposed
     if state["ending"] == "budget_exhausted":

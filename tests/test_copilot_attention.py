@@ -35,6 +35,7 @@ def test_an_advisors_model_requests_carry_the_copilot_function_tools_with_their_
         "check_suitability",
         "suggest_research_tilt",
         "propose_trade_lines",
+        "write_memo",
     }
     description = tools["who_needs_attention"].description
     assert "Needs a current Analysis Run" in description and "Usually followed by" in description

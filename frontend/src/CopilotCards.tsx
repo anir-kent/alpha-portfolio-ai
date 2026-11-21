@@ -9,6 +9,7 @@ type RiskCard = Schemas["RiskCard"];
 type SuitabilityCard = Schemas["SuitabilityCard"];
 type TiltCard = Schemas["TiltCard"];
 type TradeLinesCard = Schemas["TradeLinesCard"];
+type MemoCard = Schemas["MemoCard"];
 type ClassDrift = Schemas["ClassDriftOut"];
 type Rules = Schemas["SuitabilityOut"]["rules"];
 
@@ -226,6 +227,20 @@ export function TradeLinesCardView({ card }: { card: TradeLinesCard }) {
         </tbody>
       </table>
       <DriftTable rows={card.post_trade_drift} heading="Post-trade asset class" />
+    </CardShell>
+  );
+}
+
+/** Write advisor memo: the memo just written, the newest of the Recommendation's memos. */
+export function MemoCardView({ card }: { card: MemoCard }) {
+  return (
+    <CardShell
+      title="Advisor memo"
+      subtitle={`${card.client_id} · Recommendation ${card.recommendation_id} v${card.version} · ${card.claims_grounded} of ${card.claims_total} cited claims grounded`}
+      link={card.link}
+      linkText="Open Portfolio"
+    >
+      <p className="whitespace-pre-line text-ink-2">{card.memo}</p>
     </CardShell>
   );
 }

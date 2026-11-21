@@ -303,6 +303,8 @@ The body retains the architectural decisions and review gates. These source-link
 | `assistant.answered` |
 | `assistant.refused` |
 | `assistant.failed` |
+| `assistant.approved` |
+| `assistant.rejected` |
 
 <!-- END GENERATED: audit-event-types -->
 

@@ -5,7 +5,14 @@ import { Link } from "react-router-dom";
 import { api } from "./api/client";
 import type { components } from "./api/schema";
 import { usePublishScreen, usePublishedScreens, type Published, type Screen } from "./copilotScreen";
-import { DriftCardView, RiskCardView, SuitabilityCardView, TiltCardView, TradeLinesCardView } from "./CopilotCards";
+import {
+  DriftCardView,
+  MemoCardView,
+  RiskCardView,
+  SuitabilityCardView,
+  TiltCardView,
+  TradeLinesCardView,
+} from "./CopilotCards";
 import { ScoreBreakdown } from "./QueuePage";
 import { CitationChip, Icon, LABEL_TONE, Pill, ScoreDial } from "./ui";
 
@@ -16,6 +23,8 @@ type Answer = components["schemas"]["Answer"];
 type AttentionCard = components["schemas"]["AttentionCard"];
 type ClientChoiceCard = components["schemas"]["ClientChoiceCard"];
 type FocusedClient = components["schemas"]["FocusedClient"];
+type ConfirmCard = components["schemas"]["ConfirmCard"];
+type Decision = "approve" | "reject";
 
 /** What a "Focus on" pill sends: a quick reply like any other, naming the Client by id so the match is exact. */
 function focusRequest(clientId: string, name: string | null | undefined): string {
@@ -66,6 +75,9 @@ class LimitRejection extends Error {
     super(message);
   }
 }
+
+/** A resume the server refused (404, 409): the paused turn was decided or cancelled already. */
+class StaleApproval extends Error {}
 
 /** The limit in force, cleared when its Retry-After passes. */
 function useLimit(): Limit | null {
@@ -390,15 +402,53 @@ function NextSteps({ answer, onSend, busy }: { answer: Answer; onSend: (text: st
   );
 }
 
+/** A write the Copilot paused for: nothing happens until the Advisor approves. A reload shows the same card. */
+function ConfirmCardView({
+  confirm,
+  onDecide,
+  busy,
+}: {
+  confirm: ConfirmCard;
+  onDecide: (interruptId: string, decision: Decision) => void;
+  busy: boolean;
+}) {
+  return (
+    <section className="rounded-lg border border-line p-3" aria-label="Approval needed">
+      <h3 className="font-semibold text-ink">Approval needed</h3>
+      <p className="mt-1 text-ink-2">{confirm.summary}</p>
+      <div className="mt-3 flex gap-2">
+        <button
+          type="button"
+          className="btn btn-primary btn-sm"
+          onClick={() => onDecide(confirm.interrupt_id, "approve")}
+          disabled={busy}
+        >
+          Approve
+        </button>
+        <button
+          type="button"
+          className="btn btn-sm"
+          onClick={() => onDecide(confirm.interrupt_id, "reject")}
+          disabled={busy}
+        >
+          Reject
+        </button>
+      </div>
+    </section>
+  );
+}
+
 function TurnView({
   turn,
   onFollowUp,
   onRetry,
+  onDecide,
   busy,
 }: {
   turn: Turn;
   onFollowUp: (q: string) => void;
   onRetry: (turn: Turn) => void;
+  onDecide: (interruptId: string, decision: Decision) => void;
   busy: boolean;
 }) {
   return (
@@ -420,8 +470,13 @@ function TurnView({
             return <TiltCardView key={n} card={card} />;
           case "propose_trade_lines":
             return <TradeLinesCardView key={n} card={card} />;
+          case "write_memo":
+            return <MemoCardView key={n} card={card} />;
         }
       })}
+      {turn.outcome === "awaiting_approval" && turn.pending_interrupt && (
+        <ConfirmCardView confirm={turn.pending_interrupt} onDecide={onDecide} busy={busy} />
+      )}
       {turn.outcome === "answered" && turn.answer && (
         <div className="space-y-1.5">
           <AnswerMarkdown text={turn.answer.markdown} />
@@ -521,13 +576,37 @@ function CopilotChat() {
     },
     onSuccess: async (turn) => {
       const known = qc.getQueryData<Conversation | null>(CONVERSATION_KEY);
-      if (known) qc.setQueryData<Conversation>(CONVERSATION_KEY, { ...known, turns: [...known.turns, turn] });
+      // A new message cancels a turn still waiting for approval: the server stored it as cancelled, so refetch.
+      if (known && known.turns.at(-1)?.outcome !== "awaiting_approval")
+        qc.setQueryData<Conversation>(CONVERSATION_KEY, { ...known, turns: [...known.turns, turn] });
       // The first turn created the Conversation; awaiting the refetch keeps "Thinking…" up until it shows.
       else await qc.invalidateQueries({ queryKey: CONVERSATION_KEY });
     },
   });
+  // Approve or Reject resumes the paused turn, which comes back in its place: finished, or paused at another write.
+  const decide = useMutation({
+    mutationFn: async ({ interruptId, decision }: { interruptId: string; decision: Decision }) => {
+      const { data, error, response } = await api.POST("/api/copilot/interrupts/{interrupt_id}/resume", {
+        params: { path: { interrupt_id: interruptId } },
+        body: { decision },
+      });
+      if (response.status === 404 || response.status === 409) throw new StaleApproval();
+      if (error || !data) throw new Error(FAILED_MESSAGE);
+      return data;
+    },
+    onSuccess: (turn) => {
+      const known = qc.getQueryData<Conversation | null>(CONVERSATION_KEY);
+      if (known)
+        qc.setQueryData<Conversation>(CONVERSATION_KEY, {
+          ...known,
+          turns: known.turns.map((t) => (t.seq === turn.seq ? turn : t)),
+        });
+    },
+    // A stale card (the Conversation moved on) shows what the server now holds.
+    onError: () => qc.invalidateQueries({ queryKey: CONVERSATION_KEY }),
+  });
   // Nothing can be asked while a request is in flight or a limit applies.
-  const blocked = ask.isPending || limit !== null;
+  const blocked = ask.isPending || decide.isPending || limit !== null;
   const send = () => {
     const q = question.trim();
     if (!q || !current || blocked) return;
@@ -571,12 +650,24 @@ function CopilotChat() {
           {turns.map((t, i) => (
             <Fragment key={t.seq}>
               {i > 0 && !sameScreen(turns[i - 1].screen, t.screen) && <ContextDivider turn={t} />}
-              <TurnView turn={t} onFollowUp={askNow} onRetry={retry} busy={blocked || !current} />
+              <TurnView
+                turn={t}
+                onFollowUp={askNow}
+                onRetry={retry}
+                onDecide={(interruptId, decision) => decide.mutate({ interruptId, decision })}
+                busy={blocked || !current}
+              />
             </Fragment>
           ))}
         </ol>
         <div aria-live="polite">
-          {ask.isPending && <p className="mt-3 text-ink-3">Thinking…</p>}
+          {(ask.isPending || decide.isPending) && <p className="mt-3 text-ink-3">Thinking…</p>}
+          {decide.error instanceof StaleApproval && (
+            <p className="callout callout-warn mt-3">That request was already decided or cancelled.</p>
+          )}
+          {decide.isError && !(decide.error instanceof StaleApproval) && (
+            <p className="callout callout-neg mt-3">{decide.error.message}</p>
+          )}
           {limit ? (
             <p className="callout callout-warn mt-3" role="status">
               {limit.message}

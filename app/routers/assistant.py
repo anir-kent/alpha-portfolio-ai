@@ -1,5 +1,7 @@
 """Copilot API (sme-assistant spec, API contract; advisor-copilot spec: API). Every endpoint requires `assistant:use`."""
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
@@ -54,11 +56,62 @@ def ask(
     session = _session(db, request)
     try:
         return assistant.ask(
-            db, llm, market, user, session, body.question.strip(), body.screen, request.app.state.settings
+            db,
+            llm,
+            market,
+            user,
+            session,
+            body.question.strip(),
+            body.screen,
+            request.app.state.settings,
+            request.app.state.checkpointer,
         )
     except assistant.LimitExceeded as e:
         headers = {"Retry-After": str(e.retry_after)} if e.retry_after is not None else None
         raise HTTPException(e.status, e.message, headers=headers) from e
+
+
+class ResumeIn(BaseModel):
+    decision: Literal["approve", "reject"]
+
+
+@router.post(
+    "/interrupts/{interrupt_id}/resume",
+    response_model=Turn,
+    responses={
+        404: {"description": "No paused turn of this Conversation has that id"},
+        409: {"description": "The paused turn was already decided or cancelled"},
+    },
+    operation_id="resumeCopilotInterrupt",
+)
+def resume(
+    interrupt_id: str,
+    body: ResumeIn,
+    request: Request,
+    user: User = Depends(require("copilot:act")),
+    db: Session = Depends(get_db),
+    llm: ModelLlm = Depends(get_llm),
+    market: MarketData = Depends(get_market),
+):
+    """Approve or Reject the write a paused turn asked for. Approve runs it, Reject tells the Copilot the Advisor
+    declined. The turn carries on and comes back as the Question's turn does."""
+    session = _session(db, request)
+    try:
+        return assistant.resume(
+            db,
+            llm,
+            market,
+            user,
+            session,
+            interrupt_id,
+            body.decision == "approve",
+            request.app.state.settings,
+            request.app.state.checkpointer,
+        )
+    except assistant.InterruptNotFound as e:
+        raise HTTPException(404, "No such paused request") from e
+    except assistant.InterruptResolved as e:
+        raise HTTPException(409, "That request was already decided or cancelled") from e
 
 
 @router.get(

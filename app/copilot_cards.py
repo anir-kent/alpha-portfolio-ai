@@ -6,7 +6,7 @@ user only. The model reads the tool's own PII-free result, never a card.
 
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, TypeAdapter
 
 from app.config_service import Band
 from app.routers.analysis import ClassDriftOut, ComponentOut, Queue, QueueRow
@@ -119,10 +119,30 @@ class TradeLinesCard(BaseModel):
     link: str
 
 
+class MemoCard(BaseModel):
+    """Write advisor memo: the memo just written for the Client's current Recommendation version. Earlier memos are
+    kept, and this is the newest."""
+
+    kind: Literal["write_memo"] = "write_memo"
+    client_id: str
+    recommendation_id: int
+    version: int
+    memo_id: int
+    status: Literal["complete", "failed"]
+    memo: str | None  # built by the engine from its figures plus the grounded claims; None when the step failed
+    created_at: str
+    claims_total: int
+    claims_grounded: int
+    link: str
+
+
 ResultCard = Annotated[
-    AttentionCard | ClientChoiceCard | DriftCard | RiskCard | SuitabilityCard | TiltCard | TradeLinesCard,
+    AttentionCard | ClientChoiceCard | DriftCard | RiskCard | SuitabilityCard | TiltCard | TradeLinesCard | MemoCard,
     Field(discriminator="kind"),
 ]
+
+
+CARDS = TypeAdapter(list[ResultCard])
 
 
 def attention_card(queue: Queue, top: int) -> AttentionCard:
