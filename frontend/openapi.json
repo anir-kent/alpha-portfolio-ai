@@ -537,6 +537,31 @@
         }
       }
     },
+    "/api/copilot/run": {
+      "get": {
+        "tags": [
+          "copilot"
+        ],
+        "summary": "Running Run",
+        "description": "The Analysis Run the Conversation's running turn is waiting on, once it has started. The progress card attaches\nthe existing run progress stream (`streamAnalysisRun`) to it, also after a reload.",
+        "operationId": "getCopilotRunningRun",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunningRun"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The Conversation's turn is not waiting on an Analysis Run"
+          }
+        }
+      }
+    },
     "/api/copilot/conversation": {
       "get": {
         "tags": [
@@ -3286,7 +3311,14 @@
             "title": "Summary"
           },
           "client_id": {
-            "type": "string",
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Client Id"
           },
           "client_name": {
@@ -3301,12 +3333,37 @@
             "title": "Client Name"
           },
           "recommendation_id": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Recommendation Id"
           },
           "version": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Version"
+          },
+          "portfolio_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Count"
           }
         },
         "type": "object",
@@ -6030,6 +6087,79 @@
         ],
         "title": "RuleOut"
       },
+      "RunCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "run_analysis",
+            "title": "Kind",
+            "default": "run_analysis"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "completed_with_warnings",
+              "failed",
+              "interrupted"
+            ],
+            "title": "Outcome"
+          },
+          "started_at": {
+            "type": "string",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "portfolios": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolios"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/RunStepOut"
+            },
+            "type": "array",
+            "title": "Steps"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link",
+            "default": "/queue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "outcome",
+          "started_at",
+          "finished_at",
+          "portfolios",
+          "steps"
+        ],
+        "title": "RunCard",
+        "description": "Run Analysis: the Analysis Run the turn started, with its outcome and each Run Step as it ended. The live progress\ncard shows the same Run Steps from the run's progress stream while the run goes."
+      },
       "RunSnapshot": {
         "properties": {
           "run_id": {
@@ -6183,6 +6313,19 @@
           "outcome"
         ],
         "title": "RunStepOut"
+      },
+      "RunningRun": {
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id"
+        ],
+        "title": "RunningRun"
       },
       "ScreenIdentity": {
         "properties": {
@@ -7256,6 +7399,9 @@
                 },
                 {
                   "$ref": "#/components/schemas/MemoCard"
+                },
+                {
+                  "$ref": "#/components/schemas/RunCard"
                 }
               ],
               "discriminator": {
@@ -7266,6 +7412,7 @@
                   "client_choice": "#/components/schemas/ClientChoiceCard",
                   "explain_drift": "#/components/schemas/DriftCard",
                   "propose_trade_lines": "#/components/schemas/TradeLinesCard",
+                  "run_analysis": "#/components/schemas/RunCard",
                   "suggest_research_tilt": "#/components/schemas/TiltCard",
                   "who_needs_attention": "#/components/schemas/AttentionCard",
                   "write_memo": "#/components/schemas/MemoCard"

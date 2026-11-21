@@ -54,12 +54,15 @@ def run_analysis(
     llm: LlmClient | None = None,
     reporter: RunStepReporter | None = None,
     run_id: int | None = None,
+    channel: str | None = None,
 ) -> tuple[int, int]:
     """Score every Portfolio. Returns (run_id, portfolios scored). With an `llm`, a Portfolio being rebalanced also gets an
     engine-bounded Research Tilt from approved Insights (a failing LLM only means no tilt). A `reporter` is told about
     each Run Step as it goes (ADR-0005); without one, progress goes nowhere. `run_id` names a run row already committed
-    by `open_run` (the background run); without one, the row is added in this run's transaction."""
+    by `open_run` (the background run); without one, the row is added in this run's transaction. The run's Audit Events
+    name the `channel` that asked for it, when one is given (the Copilot)."""
     reporter = reporter or NullReporter()
+    via = {"channel": channel} if channel else {}
     with run_step(reporter, "load_inputs"):
         cfg = get_config(db)
         as_of = date.fromisoformat(market.as_of[:10])
@@ -179,7 +182,13 @@ def run_analysis(
             db,
             "analysis_run_started",
             actor,
-            {"run_id": run.id, "as_of": run.as_of, "portfolios": len(clients), "config": json.loads(run.config_json)},
+            {
+                "run_id": run.id,
+                "as_of": run.as_of,
+                "portfolios": len(clients),
+                "config": json.loads(run.config_json),
+                **via,
+            },
         )
         recommendations.supersede(
             db,
@@ -230,8 +239,8 @@ def run_analysis(
         run_ai_steps(
             reporter,
             [
-                ("priority_narratives", lambda: priority_narrative.generate_for_run(db, llm, run.id, market)),
-                ("recommendation_narratives", lambda: narrative.generate_for_run(db, llm, run.id)),
+                ("priority_narratives", lambda: priority_narrative.generate_for_run(db, llm, run.id, market, channel)),
+                ("recommendation_narratives", lambda: narrative.generate_for_run(db, llm, run.id, channel)),
             ],
             recover=db.rollback,
         )

@@ -6,6 +6,7 @@ Conversation (ADR-0004). The model's text is never shown for an out-of-scope Que
 Out-of-Scope Refusal instead.
 """
 
+import contextlib
 import json
 import math
 from datetime import UTC, datetime, timedelta
@@ -31,6 +32,7 @@ from app.assistant_agent import (
     workflow_state,
 )
 from app.copilot_cards import CARDS, ResultCard
+from app.copilot_runs import COPILOT_CHANNEL, CopilotRuns
 from app.db import (
     AssistantTurnRow,
     ClientRow,
@@ -166,10 +168,11 @@ class ConfirmCard(BaseModel):
     interrupt_id: str  # what Approve or Reject resumes
     function: str  # the Copilot Function waiting for approval
     summary: str  # e.g. "Write a new advisor memo for <Client>, Recommendation v2"
-    client_id: str
+    client_id: str | None  # write_memo: the Client the memo is for
     client_name: str | None
-    recommendation_id: int
-    version: int
+    recommendation_id: int | None  # write_memo
+    version: int | None  # write_memo
+    portfolio_count: int | None = None  # run_analysis: the Portfolios the run scores
 
 
 class Turn(BaseModel):
@@ -362,6 +365,18 @@ def _pending(db: Session, conv: ConversationRow) -> CopilotInterruptRow | None:
 def _confirm_card(db: Session, user: User, row: CopilotInterruptRow) -> ConfirmCard:
     """What the Advisor is asked to approve, for them only: the Client is named when their role may read names."""
     payload = json.loads(row.payload_json)
+    if row.function == "run_analysis":
+        count = payload["portfolio_count"]
+        return ConfirmCard(
+            interrupt_id=row.id,
+            function=row.function,
+            summary=f"Start an Analysis Run over {count} Portfolio{'' if count == 1 else 's'}",
+            client_id=None,
+            client_name=None,
+            recommendation_id=None,
+            version=None,
+            portfolio_count=count,
+        )
     client = db.get(ClientRow, payload["client_id"])
     who = client.name if client is not None and can_read_client_names(user) else f"Client {payload['client_id']}"
     return ConfirmCard(
@@ -407,19 +422,24 @@ def ask(
     screen: ScreenIdentity,
     settings: Settings,
     checkpointer: BaseCheckpointSaver,
+    runs: CopilotRuns,
 ) -> Turn:
     """Afterwards the turn is stored in the session's Conversation and its Audit Event is in the chain, unless a write
     paused it for the Advisor's approval: then it is stored when it completes. A turn still paused is cancelled as
-    rejected first. Raises LimitExceeded, storing nothing, when a usage limit stops the Question."""
+    rejected first. Raises LimitExceeded, storing nothing, when a usage limit stops the Question or the Conversation's
+    running turn is still waiting on an Analysis Run (409)."""
     check_limits(db, user, session, question, settings)
+    if runs.run_id(_thread_id(session)) is not None:  # the running turn owns the Conversation's thread until it ends
+        raise LimitExceeded(409, "The Copilot is still running your Analysis Run. Ask again once it has finished.")
     conv = _open_conversation(db, session.token_hash)  # the first Question creates it, once the turn is stored
     if conv is not None and (pending := _pending(db, conv)) is not None:
-        try:
-            _decide(db, llm, market, user, session, conv, pending, settings, "cancelled", checkpointer)
-        except InterruptResolved:  # decided by another request meanwhile: nothing left to cancel
-            pass
+        with contextlib.suppress(InterruptResolved):  # decided by another request meanwhile: nothing left to cancel
+            _decide(db, llm, market, user, session, conv, pending, settings, "cancelled", checkpointer, runs)
     context = screen_context.build(db, market, user, screen, settings)
-    deps = AssistantDeps(user, db, market, settings, dict(context.figures) if context else {}, [], llm=llm)
+    deps = AssistantDeps(
+        user, db, market, settings, dict(context.figures) if context else {}, [], llm=llm, runs=runs,
+        thread_id=_thread_id(session),
+    )  # fmt: skip
     deps.workflow = workflow_state(db, _starting_focus(db, session, screen, context))
     request = None
     if context is not None:
@@ -665,6 +685,7 @@ def resume(
     approve: bool,
     settings: Settings,
     checkpointer: BaseCheckpointSaver,
+    runs: CopilotRuns,
 ) -> Turn:
     """The Advisor's decision on a paused turn. The decision is an Audit Event, then the turn carries on: Approve runs
     the write, Reject tells the model the Advisor declined. Raises InterruptNotFound or InterruptResolved."""
@@ -675,7 +696,7 @@ def resume(
     if row.status != "pending":
         raise InterruptResolved(interrupt_id)
     status: Literal["approved", "rejected"] = "approved" if approve else "rejected"
-    return _decide(db, llm, market, user, session, conv, row, settings, status, checkpointer)
+    return _decide(db, llm, market, user, session, conv, row, settings, status, checkpointer, runs)
 
 
 def _decide(
@@ -689,6 +710,7 @@ def _decide(
     settings: Settings,
     status: Literal["approved", "rejected", "cancelled"],
     checkpointer: BaseCheckpointSaver,
+    runs: CopilotRuns,
 ) -> Turn:
     """Records the decision, then carries the paused turn on. A cancelled one (a new message came) is a rejection that
     ends the turn as it stands, without a model request: it is stored as failed, with its Exchanges anchored."""
@@ -702,6 +724,13 @@ def _decide(
     if getattr(claimed, "rowcount", 0) != 1:
         db.rollback()
         raise InterruptResolved(row.id)
+    scope: dict = {}
+    if "client_id" in payload:  # a write about one Client's Recommendation (write_memo)
+        scope = dict(
+            portfolio_id=payload["client_id"],
+            client_id=payload["client_id"],
+            recommendation_id=str(payload["recommendation_id"]),
+        )
     audit.record(  # commits the status with the event
         db,
         "assistant.approved" if status == "approved" else "assistant.rejected",
@@ -712,18 +741,15 @@ def _decide(
             "seq": _next_seq(db, conv),
             "function": row.function,
             "decision": "approve" if status == "approved" else "reject",
-            "channel": "copilot",
+            "channel": COPILOT_CHANNEL,
             **({"reason": "superseded"} if status == "cancelled" else {}),
-            "recommendation_id": payload["recommendation_id"],
-            "version": payload["version"],
+            **{key: payload[key] for key in ("recommendation_id", "version", "portfolio_count") if key in payload},
         },
-        portfolio_id=payload["client_id"],
-        client_id=payload["client_id"],
-        recommendation_id=str(payload["recommendation_id"]),
+        **scope,
     )
     screen = ScreenIdentity.model_validate_json(row.screen_json)
     context = screen_context.build(db, market, user, screen, settings)
-    deps = AssistantDeps(user, db, market, settings, {}, [], llm=llm)
+    deps = AssistantDeps(user, db, market, settings, {}, [], llm=llm, runs=runs, thread_id=row.thread_id)
     deps.restore(PausedState.model_validate_json(row.state_json))
     earlier = list(
         db.scalars(
@@ -773,6 +799,11 @@ def _turn(db: Session, user: User, row: AssistantTurnRow) -> Turn:
         workflow=workflow,
         focused_client=_focused_client_chip(db, user, workflow),
     )
+
+
+def running_run_id(session: SessionRow, runs: CopilotRuns) -> int | None:
+    """The Analysis Run the login session's running turn is waiting on, so the progress card can attach to its stream."""
+    return runs.run_id(_thread_id(session))
 
 
 def current_conversation(db: Session, session: SessionRow, user: User) -> Conversation | None:

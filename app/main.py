@@ -8,6 +8,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from sqlalchemy import select
 
 from app.analysis_runs import AnalysisRuns, mark_stranded_runs_interrupted
+from app.copilot_runs import CopilotRuns
 from app.db import User, make_session_factory
 from app.exchanges import build_llm
 from app.rbac import ROLES
@@ -66,6 +67,7 @@ def create_app(
     # Before any run can start, a row with no outcome is from a process that died mid-run. One API process only (ADR-0005)
     mark_stranded_runs_interrupted(app.state.session_factory)
     app.state.analysis_runs = AnalysisRuns(app.state.session_factory)
+    app.state.copilot_runs = CopilotRuns(app.state.analysis_runs)
     seed_users(app.state.session_factory, settings.seed_user_password)
     app.add_middleware(
         CORSMiddleware,

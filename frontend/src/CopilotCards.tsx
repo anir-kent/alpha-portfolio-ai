@@ -1,6 +1,9 @@
+import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { api } from "./api/client";
 import type { components } from "./api/schema";
+import { RunStepsPanel, useNow, useRunProgress } from "./RunAnalysisModal";
 import { DRIFT_TONE, LABEL_TONE, Pill, RULE_TONE } from "./ui";
 
 type Schemas = components["schemas"];
@@ -10,6 +13,7 @@ type SuitabilityCard = Schemas["SuitabilityCard"];
 type TiltCard = Schemas["TiltCard"];
 type TradeLinesCard = Schemas["TradeLinesCard"];
 type MemoCard = Schemas["MemoCard"];
+type RunCard = Schemas["RunCard"];
 type ClassDrift = Schemas["ClassDriftOut"];
 type Rules = Schemas["SuitabilityOut"]["rules"];
 
@@ -242,5 +246,55 @@ export function MemoCardView({ card }: { card: MemoCard }) {
     >
       <p className="whitespace-pre-line text-ink-2">{card.memo}</p>
     </CardShell>
+  );
+}
+
+/** Run Analysis, as the finished turn shows it: the run's outcome and each Run Step as it ended. */
+export function RunCardView({ card }: { card: RunCard }) {
+  const now = useNow(false); // a saved run is finished: no timer ticks
+  return (
+    <CardShell
+      title="Analysis Run"
+      subtitle={`Run #${card.run_id}${card.portfolios != null ? ` · ${card.portfolios} Portfolio{card.portfolios === 1 ? "" : "s"} scored` : ""}`}
+      link={card.link}
+      linkText="Open Queue"
+    >
+      <div className="space-y-2">
+        <RunStepsPanel snap={card} now={now} />
+      </div>
+    </CardShell>
+  );
+}
+
+/** The run the running turn waits on, live: the same progress stream the Run Analysis modal followed, attached by run id.
+ * When the turn ends it is replaced by the run's saved card. */
+export function LiveRunCard({ runId }: { runId: number }) {
+  const first = useQuery({
+    queryKey: ["analysis-run", runId],
+    queryFn: async () => {
+      const { data, error } = await api.GET("/api/analysis/runs/{run_id}", { params: { path: { run_id: runId } } });
+      if (error || !data) throw new Error("Could not load the run's progress");
+      return data;
+    },
+    staleTime: Infinity,
+    retry: 2,
+  });
+  const progress = useRunProgress(first.data ?? null);
+  const now = useNow(progress != null && progress.snap.outcome == null);
+  return (
+    <section className="rounded-lg border border-line p-3" aria-label="Analysis Run progress">
+      <h3 className="font-semibold text-ink">
+        Analysis Run <span className="mono text-ink-3">#{runId}</span>
+      </h3>
+      <div className="mt-2 space-y-2">
+        {progress ? (
+          <RunStepsPanel snap={progress.snap} now={now} stream={progress.stream} pollFailed={progress.pollFailed} />
+        ) : first.isError ? (
+          <p className="text-neg">{first.error.message}</p>
+        ) : (
+          <p className="text-ink-3">Starting…</p>
+        )}
+      </div>
+    </section>
   );
 }

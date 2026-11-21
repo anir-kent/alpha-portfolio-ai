@@ -6,12 +6,12 @@ See spec: Run Analysis inside a turn.
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] `run_analysis` interrupts before starting anything, and Reject starts no run
-- [ ] After Approve, the run starts and the running turn exposes its run id so the progress card can attach to the existing stream
-- [ ] The turn continues after run completion with the new current run in the workflow state
-- [ ] `run_in_flight` is returned when a run is already going, and the single-run rule is unchanged
-- [ ] Results are identical to a run started another way, and the run's Audit Events carry the Copilot channel
-- [ ] Advisors no longer see the standalone Run Analysis button or modal; other roles with run permission still do
-- [ ] Tests on the HTTP API seam with existing run helpers cover the above
+- [x] `run_analysis` interrupts before starting anything, and Reject starts no run
+- [x] After Approve, the run starts and the running turn exposes its run id so the progress card can attach to the existing stream
+- [x] The turn continues after run completion with the new current run in the workflow state
+- [x] `run_in_flight` is returned when a run is already going, and the single-run rule is unchanged
+- [x] Results are identical to a run started another way, and the run's Audit Events carry the Copilot channel
+- [x] Advisors no longer see the standalone Run Analysis button or modal; other roles with run permission still do
+- [x] Tests on the HTTP API seam with existing run helpers cover the above

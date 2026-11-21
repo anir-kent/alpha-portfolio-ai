@@ -135,8 +135,9 @@ function Narrative({ r }: { r: Item }) {
 
 /** The Analysis Run in flight when the page loads (a reload, or coming back from another page), or null when idle. Asked
  * once per visit: from then on the run is followed over its own stream. */
-function useRunInFlight() {
+function useRunInFlight(enabled: boolean) {
   return useQuery({
+    enabled,
     queryKey: ["analysis-run-current"],
     queryFn: async () => {
       const { data, error, response } = await api.GET("/api/analysis/runs/current");
@@ -154,10 +155,12 @@ function useRunInFlight() {
 /** A run this page started, or attached to because its start found one already in flight (409). */
 type Followed = { snap: RunSnapshot; attached: boolean };
 
-export function QueuePage() {
+/** `canRun`: this role starts runs from the page. An Advisor's runs go through the Copilot instead (it asks for approval and
+ * shows the progress in the chat), so the button, the progress pill and the modal are for the other roles that may run. */
+export function QueuePage({ canRun }: { canRun: boolean }) {
   const [filters, setFilters] = useState<QueueParams>({ sort: "score" });
   const queue = useQueue(filters);
-  const inFlightOnLoad = useRunInFlight();
+  const inFlightOnLoad = useRunInFlight(canRun);
   const [started, setStarted] = useState<Followed | null>(null);
   // The run being followed: the one this page started or attached to, else the one in flight on load
   const followed = started?.snap ?? inFlightOnLoad.data ?? null;
@@ -215,29 +218,31 @@ export function QueuePage() {
           )
         }
         actions={
-          <>
-            {running && (
+          canRun && (
+            <>
+              {running && (
+                <button
+                  type="button"
+                  className="pill pill-info cursor-pointer"
+                  onClick={() => setModalOpen(true)}
+                  aria-haspopup="dialog"
+                >
+                  <span className="run-spin run-spin-sm" aria-hidden="true" />
+                  Analysis running… <span className="underline">View progress</span>
+                </button>
+              )}
               <button
-                type="button"
-                className="pill pill-info cursor-pointer"
-                onClick={() => setModalOpen(true)}
-                aria-haspopup="dialog"
+                ref={runButton}
+                className="btn btn-primary"
+                onClick={onRunClick}
+                disabled={run.isPending || inFlightOnLoad.isPending} // until `current` answers, a click could start what is already running
+                aria-haspopup={running ? "dialog" : undefined}
+                title={running ? `Run #${progress.snap.run_id} is in flight; opens its progress` : undefined}
               >
-                <span className="run-spin run-spin-sm" aria-hidden="true" />
-                Analysis running… <span className="underline">View progress</span>
+                {run.isPending ? "Starting…" : running ? "Analysis Run in progress" : "Run analysis"}
               </button>
-            )}
-            <button
-              ref={runButton}
-              className="btn btn-primary"
-              onClick={onRunClick}
-              disabled={run.isPending || inFlightOnLoad.isPending} // until `current` answers, a click could start what is already running
-              aria-haspopup={running ? "dialog" : undefined}
-              title={running ? `Run #${progress.snap.run_id} is in flight; opens its progress` : undefined}
-            >
-              {run.isPending ? "Starting…" : running ? "Analysis Run in progress" : "Run analysis"}
-            </button>
-          </>
+            </>
+          )
         }
       />
       {run.isError && <ErrorLine>{run.error.message}</ErrorLine>}

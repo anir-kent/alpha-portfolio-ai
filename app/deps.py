@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app import audit
 from app.analysis_runs import AnalysisRuns
+from app.copilot_runs import CopilotRuns
 from app.db import SessionRow, User
 from app.market_data import MarketData
 from app.rbac import PERMISSIONS
@@ -83,6 +84,10 @@ def get_llm(request: Request):
 
 def get_analysis_runs(request: Request) -> AnalysisRuns:
     return request.app.state.analysis_runs
+
+
+def get_copilot_runs(request: Request) -> CopilotRuns:
+    return request.app.state.copilot_runs
 
 
 def get_report_index(request: Request) -> ReportIndex:

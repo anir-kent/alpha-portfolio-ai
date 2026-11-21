@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useEffect, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import Markdown from "react-markdown";
 import { Link } from "react-router-dom";
 import { api } from "./api/client";
@@ -7,8 +7,10 @@ import type { components } from "./api/schema";
 import { usePublishScreen, usePublishedScreens, type Published, type Screen } from "./copilotScreen";
 import {
   DriftCardView,
+  LiveRunCard,
   MemoCardView,
   RiskCardView,
+  RunCardView,
   SuitabilityCardView,
   TiltCardView,
   TradeLinesCardView,
@@ -58,6 +60,7 @@ function FocusButton({
 
 /** Cached under this key, so logout (which drops every query but "me") clears the Conversation from the page too. */
 const CONVERSATION_KEY = ["copilot-conversation"];
+const RUNNING_RUN_KEY = ["copilot-running-run"];
 const FAILED_MESSAGE = "The Copilot couldn't answer, try again.";
 /** A usage limit the server applied (429). Cached so logout clears it with the Conversation; a new login starts a new
  * Conversation, and with it a fresh per-Conversation count. */
@@ -472,6 +475,8 @@ function TurnView({
             return <TradeLinesCardView key={n} card={card} />;
           case "write_memo":
             return <MemoCardView key={n} card={card} />;
+          case "run_analysis":
+            return <RunCardView key={n} card={card} />;
         }
       })}
       {turn.outcome === "awaiting_approval" && turn.pending_interrupt && (
@@ -528,6 +533,41 @@ function TurnView({
       )}
     </li>
   );
+}
+
+/** The Analysis Run the Conversation's running turn waits on, or null. Polled while a request of this page is in flight,
+ * and while a run is known (a reload mid-run attaches to it). When a run this page did not ask for ends, the turn that
+ * waited on it finishes a moment later on the server, so the Conversation is refetched to pick it up. */
+function useRunningRun(requestPending: boolean): number | null {
+  const qc = useQueryClient();
+  const query = useQuery({
+    queryKey: RUNNING_RUN_KEY,
+    queryFn: async (): Promise<number | null> => {
+      const { data, response } = await api.GET("/api/copilot/run");
+      if (response.status === 204) return null;
+      return data?.run_id ?? null;
+    },
+    refetchInterval: (q) => (requestPending || q.state.data != null ? 1000 : false),
+    staleTime: 0,
+    gcTime: 0, // a later visit asks again rather than trusting what an earlier one saw
+    retry: false,
+  });
+  const runId = query.data ?? null;
+  const seen = useRef<number | null>(null);
+  useEffect(() => {
+    if (runId != null) {
+      seen.current = runId;
+      return;
+    }
+    if (seen.current == null || requestPending) return;
+    seen.current = null;
+    // the run ended while no request of ours carried the turn: it is stored once its last model requests are done
+    const timers = [1500, 5000, 15000].map((ms) =>
+      setTimeout(() => qc.invalidateQueries({ queryKey: CONVERSATION_KEY }), ms),
+    );
+    return () => timers.forEach(clearTimeout);
+  }, [runId, requestPending, qc]);
+  return runId;
 }
 
 /** The Conversation, its next steps and the Question box: the same on the Copilot page and in the drawer, which share
@@ -605,8 +645,11 @@ function CopilotChat() {
     // A stale card (the Conversation moved on) shows what the server now holds.
     onError: () => qc.invalidateQueries({ queryKey: CONVERSATION_KEY }),
   });
+  // While a turn waits on an Analysis Run it started, the run's id says which stream the progress card attaches to. The
+  // request stays open until the run ends, so this asks beside it, and once on arrival: a reload finds the run still going.
+  const running = useRunningRun(ask.isPending || decide.isPending);
   // Nothing can be asked while a request is in flight or a limit applies.
-  const blocked = ask.isPending || decide.isPending || limit !== null;
+  const blocked = ask.isPending || decide.isPending || running != null || limit !== null;
   const send = () => {
     const q = question.trim();
     if (!q || !current || blocked) return;
@@ -660,6 +703,11 @@ function CopilotChat() {
             </Fragment>
           ))}
         </ol>
+        {running != null && (
+          <div className="mt-4">
+            <LiveRunCard key={running} runId={running} />
+          </div>
+        )}
         <div aria-live="polite">
           {(ask.isPending || decide.isPending) && <p className="mt-3 text-ink-3">Thinking…</p>}
           {decide.error instanceof StaleApproval && (

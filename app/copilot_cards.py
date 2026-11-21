@@ -8,6 +8,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, TypeAdapter
 
+from app.analysis_runs import RunOutcome, RunStepOut
 from app.config_service import Band
 from app.routers.analysis import ClassDriftOut, ComponentOut, Queue, QueueRow
 from app.routers.portfolios import SuitabilityOut
@@ -136,8 +137,30 @@ class MemoCard(BaseModel):
     link: str
 
 
+class RunCard(BaseModel):
+    """Run Analysis: the Analysis Run the turn started, with its outcome and each Run Step as it ended. The live progress
+    card shows the same Run Steps from the run's progress stream while the run goes."""
+
+    kind: Literal["run_analysis"] = "run_analysis"
+    run_id: int
+    outcome: RunOutcome
+    started_at: str
+    finished_at: str | None
+    portfolios: int | None  # scored, from the Score Portfolios step
+    steps: list[RunStepOut]
+    link: str = "/queue"
+
+
 ResultCard = Annotated[
-    AttentionCard | ClientChoiceCard | DriftCard | RiskCard | SuitabilityCard | TiltCard | TradeLinesCard | MemoCard,
+    AttentionCard
+    | ClientChoiceCard
+    | DriftCard
+    | RiskCard
+    | SuitabilityCard
+    | TiltCard
+    | TradeLinesCard
+    | MemoCard
+    | RunCard,
     Field(discriminator="kind"),
 ]
 

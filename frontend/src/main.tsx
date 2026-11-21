@@ -330,7 +330,14 @@ function Shell({ username, role, permissions }: { username: string; role: string
         <main className="min-w-0 flex-1 px-1">
           <Routes>
             {permissions.includes("copilot:act") && <Route path="/copilot" element={<CopilotPage />} />}
-            {permissions.includes("queue:read") && <Route path="/queue" element={<QueuePage />} />}
+            {permissions.includes("queue:read") && (
+              <Route
+                path="/queue"
+                element={
+                  <QueuePage canRun={permissions.includes("analysis:run") && !permissions.includes("copilot:act")} />
+                }
+              />
+            )}
             {permissions.includes("portfolio:read") && (
               <Route
                 path="/portfolios/:id"

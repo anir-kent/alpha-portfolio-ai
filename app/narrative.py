@@ -164,7 +164,7 @@ def generate(
     return row
 
 
-def generate_for_run(db: Session, llm: LlmClient, run_id: int) -> int:
+def generate_for_run(db: Session, llm: LlmClient, run_id: int, channel: str | None = None) -> int:
     """A memo for each of the run's Recommendations that had approved research in play. Returns how many failed."""
     recs = db.scalars(
         select(RecommendationRow)
@@ -172,4 +172,4 @@ def generate_for_run(db: Session, llm: LlmClient, run_id: int) -> int:
         .where(RecommendationRow.run_id == run_id)
         .order_by(RecommendationRow.id)
     ).all()
-    return sum(generate(db, llm, rec).status == "failed" for rec in recs)
+    return sum(generate(db, llm, rec, channel=channel).status == "failed" for rec in recs)

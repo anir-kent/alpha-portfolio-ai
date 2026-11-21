@@ -34,7 +34,7 @@ from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.runtime import Runtime
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app import audit, grounding, narrative, screen_context
@@ -46,12 +46,14 @@ from app.copilot_cards import (
     MemoCard,
     ResultCard,
     RiskCard,
+    RunCard,
     SuitabilityCard,
     TiltCard,
     TiltInsight,
     TradeLinesCard,
     attention_card,
 )
+from app.copilot_runs import COPILOT_CHANNEL, CopilotRuns
 from app.db import AnalysisRunRow, ClientRow, LlmExchangeRow, RecommendationRow, User
 from app.exchanges import ModelLlm
 from app.grounding import ClaimResult
@@ -140,6 +142,8 @@ class AssistantDeps:
     cards: list[ResultCard] = field(default_factory=list)  # the result cards the turn's Copilot Functions produced
     workflow: WorkflowState = field(default_factory=WorkflowState)  # at the start of the turn, then as it ended
     llm: ModelLlm | None = None  # the pipeline's LLM, for the Copilot Functions that run a pipeline step (write_memo)
+    runs: CopilotRuns | None = None  # the run service, for the Copilot Function that starts an Analysis Run
+    thread_id: str = "turn"  # the Conversation's thread, which names the run a running turn waits on
 
     def paused_state(self) -> "PausedState":
         """What a resume needs of the turn so far, which the graph's own state does not hold."""
@@ -747,7 +751,7 @@ def write_memo(runtime: ToolRuntime[AssistantContext], client_id: str | None = N
         llm.bind(deps.db),
         row,
         actor=audit.Actor.user(deps.user.username, deps.user.role),
-        channel="copilot",
+        channel=COPILOT_CHANNEL,
     )
     if memo.status != "complete":
         message = "The memo step failed, so no memo was written. Tell the Advisor, who can ask again."
@@ -778,6 +782,76 @@ def write_memo(runtime: ToolRuntime[AssistantContext], client_id: str | None = N
     )
 
 
+@tool
+def run_analysis(runtime: ToolRuntime[AssistantContext]) -> str:
+    """Copilot Function "Run Analysis": starts an Analysis Run over every Portfolio, the same run the Queue is built
+    from, and waits for it to finish. It is a write, so it pauses for the Advisor, who is shown a confirm card and
+    approves or rejects: nothing starts before they approve. If they reject, the result says they declined: carry on
+    without a run and do not ask again unless they do. If they approve, the Advisor watches the run's progress as a
+    card, and when the result comes back the run is the current Analysis Run: usually follow with who_needs_attention.
+    Use it when the Advisor asks to run the analysis, or asks whom to call and there is no current Analysis Run.
+    If a run is already going it refuses with `run_in_flight`: tell the Advisor, who can ask again once it ends. The
+    result's `outcome` is completed, completed_with_warnings (a narrative step failed, the scores are fine), failed or
+    interrupted: say so plainly when a run did not complete."""
+    deps = runtime.context.deps
+    if "analysis:run" not in PERMISSIONS[deps.user.role]:
+        _record(deps, "run_analysis", {}, NOT_PERMITTED)
+        return NOT_PERMITTED
+    if deps.runs is None:
+        raise RuntimeError("run_analysis needs the run service")
+    if deps.runs.in_flight():
+        return _run_in_flight(deps)
+    # The graph pauses here, before anything starts. A resume runs this node again from its start, so nothing above may
+    # change anything.
+    decision = interrupt(
+        {
+            "function": "run_analysis",
+            "portfolio_count": deps.db.scalar(select(func.count()).select_from(ClientRow)) or 0,
+        }
+    )
+    if decision.get("decision") != "approve":
+        _record(deps, "run_analysis", {}, "declined by the Advisor")
+        return serialise({"declined": True, "message": "The Advisor declined. No run was started."})
+    deps.db.commit()  # the run's scoring transaction takes the write lock: this turn's session holds no open transaction
+    final = deps.runs.start_and_wait(
+        deps.thread_id, deps.market, audit.Actor.user(deps.user.username, deps.user.role), deps.llm
+    )
+    if final is None:  # one started between the pause and the approval
+        return _run_in_flight(deps)
+    scored = next(step for step in final.steps if step.key == "score_portfolios")
+    assert final.outcome is not None  # `start_and_wait` returns the snapshot with the outcome
+    deps.cards.append(
+        RunCard(
+            run_id=final.run_id,
+            outcome=final.outcome,
+            started_at=final.started_at,
+            finished_at=final.finished_at,
+            portfolios=scored.total,
+            steps=final.steps,
+        )
+    )
+    deps.workflow = deps.workflow.model_copy(
+        update={"analysis_run": workflow_state(deps.db, deps.workflow.focused_client).analysis_run}
+    )
+    _record(deps, "run_analysis", {}, f"Analysis Run {final.run_id}: {final.outcome}")
+    return serialise(
+        {
+            "run_id": final.run_id,
+            "outcome": final.outcome,
+            "portfolios": scored.total,
+            "steps": {step.key: step.outcome for step in final.steps},
+            "current_analysis_run": deps.workflow.analysis_run,
+        }
+    )
+
+
+def _run_in_flight(deps: AssistantDeps) -> str:
+    message = (
+        "An Analysis Run is already in flight, and only one runs at a time. Tell the Advisor to ask again once it ends."
+    )
+    return _refusal(deps, "run_analysis", {}, "run_in_flight", message)
+
+
 for _function in (
     explain_drift,
     check_risk,
@@ -799,6 +873,7 @@ LOOKUP_TOOLS = (
     list_approved_insights,
 )
 COPILOT_FUNCTIONS = (
+    run_analysis,
     who_needs_attention,
     focus_client,
     explain_drift,
@@ -907,6 +982,7 @@ def _tool_node(lookup: BaseTool) -> Callable[..., dict]:
             "messages": [result],
             "result_cards": [*state.get("result_cards", []), *produced],
             "focused_client": deps.workflow.focused_client,  # as `focus_client` left it
+            "analysis_run": deps.workflow.analysis_run,  # as `run_analysis` left it
         }
 
     return run_lookup
