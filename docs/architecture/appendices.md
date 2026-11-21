@@ -344,7 +344,7 @@ The body retains the architectural decisions and review gates. These source-link
 | `APP_ASSISTANT_QUESTION_MAX_CHARS` | 2000 | A longer Question is refused with 400 |
 | `APP_ASSISTANT_QUESTIONS_PER_CONVERSATION` | 50 | Questions a Conversation takes; then 429 until the next login |
 | `APP_ASSISTANT_QUESTIONS_PER_HOUR` | 20 | Questions a user may ask in any rolling hour; then 429 |
-| `APP_ASSISTANT_REQUEST_LIMIT` | 6 | Model requests one Answer may make, lookups and self-correction included; then it fails |
+| `APP_ASSISTANT_REQUEST_LIMIT` | 12 | Model requests one Answer may make, lookups and self-correction included; then it fails |
 
 <!-- END GENERATED: assistant-limits -->
 
@@ -510,7 +510,7 @@ A cross-screen Question asked on the Queue ("What does Portfolio C004 hold, and 
 
 
 
-Each model request of the Trajectory is stored before the next one is sent, so a turn that fails part-way still anchors every Exchange it made. The Exchanges page shows the Trajectory as one group, step k of n, to `llm:read` roles only. The Advisor sees the summary, never raw Exchanges. Each request is one run of the Assistant graph's `agent` node, and its Exchange records which node made it.
+Each model request of the Trajectory is stored before the next one is sent, so a turn that fails part-way still anchors every Exchange it made. The Exchanges page shows the Trajectory as one group, step k of n, to `llm:read` roles only. The Advisor sees the summary, never raw Exchanges. Each request is one run of the Copilot graph's `copilot` node, and its Exchange records which node made it.
 
 | Failure path | What happens |
 | --- | --- |
@@ -558,7 +558,7 @@ The Audit Event types the chain accepts:
 
 ### E.24 8.3 LLM call shape and prompt versioning implementation detail
 
-**Rule.** Every LLM step runs as an LLM Graph on one LangChain chat model, captured by one callback, and its final reply is one JSON object held to the step's schema. The four pipeline steps are one request with no tools (the graph `START → generate → END`). The Assistant is the one agent: a graph of `agent`, `tools`, `validate` and `budget_exhausted` nodes, with read-only lookups and at most one self-correction (the reflection edge back to `agent`), capped at `APP_ASSISTANT_REQUEST_LIMIT` requests. There are no write tools, no multi-agent delegation and no retrieval over a vector store ([ADR-0010](../adr/0010-assistant-is-a-bounded-read-only-agent.md), superseding ADR-0007; [ADR-0011](../adr/0011-llm-steps-are-langgraph-graphs-on-a-captured-transport.md)).
+**Rule.** Every LLM step runs as an LLM Graph on one LangChain chat model, captured by one callback, and its final reply is one JSON object held to the step's schema. The four pipeline steps are one request with no tools (the graph `START → generate → END`). The Assistant is the one agent: a hand-built graph of a `copilot` node, one node per read-only lookup, `validate` and `budget_exhausted`, with at most one self-correction (the edge back to `copilot`), capped at `APP_ASSISTANT_REQUEST_LIMIT` requests. There are no write tools, no multi-agent delegation and no retrieval over a vector store ([ADR-0010](../adr/0010-assistant-is-a-bounded-read-only-agent.md), superseding ADR-0007; [ADR-0011](../adr/0011-llm-steps-are-langgraph-graphs-on-a-captured-transport.md)).
 
 - **Request.** A step names its task, its prompt version, the system text, the user prompt and the JSON schema of the reply. Each model request is one `POST chat/completions` with `response_format: json_schema` (the chat model's native structured output), with the provider SDK's retries off. An Assistant request also carries the read-only tool definitions and the tool calls and results so far. The schema also travels in the system text. Through OpenRouter, the request asks only for providers that honour every parameter, so the reply schema is enforced. `temperature` is sent only when configured.
 - **Reply.** The final reply is one JSON object. The caller validates it against its Pydantic model before using any of it. An unreadable reply is an LLM error, which the caller handles as a failed step. A pipeline step never retries. The Assistant's output validator may send one draft back for ungrounded Claims; a PII hit ends the turn without a retry.

@@ -3,16 +3,12 @@ openrouter.ai base URL gets LangChain's OpenRouter integration with the app's at
 `provider: {require_parameters: true}`; any other base URL gets the OpenAI-compatible integration with neither. SDK
 retries are off on both, so every request that reaches the wire is one capture sees. No network."""
 
-import ast
-from pathlib import Path
 from typing import Any
 
 import pytest
 
 from app.chat_model import endpoint_host, get_chat_model
 from app.settings import Settings
-
-APP = Path(__file__).resolve().parents[1] / "app"
 
 
 def settings(**values) -> Settings:
@@ -49,18 +45,3 @@ def test_temperature_is_set_only_when_configured(base_url):
 def test_no_api_key_is_a_configuration_error_naming_the_setting():
     with pytest.raises(RuntimeError, match="APP_LLM_API_KEY"):
         get_chat_model(settings().model_copy(update={"llm_api_key": ""}))
-
-
-def test_only_the_provider_seams_import_a_langchain_provider_package():
-    importers = set()
-    for path in APP.rglob("*.py"):
-        for node in ast.walk(ast.parse(path.read_text())):
-            names = [a.name for a in node.names] if isinstance(node, ast.Import) else []
-            if isinstance(node, ast.ImportFrom) and node.module:
-                names = [node.module]
-            if any(
-                n.split(".")[0] in {"langchain_openrouter", "langchain_openai", "openrouter", "openai"} for n in names
-            ):
-                importers.add(path.name)
-    # `get_chat_model` for the chat model, `report_index.py` for the embeddings the Report Index uses (ADR-0012)
-    assert importers <= {"chat_model.py", "report_index.py"}

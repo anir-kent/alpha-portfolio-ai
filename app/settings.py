@@ -51,7 +51,8 @@ class Settings(BaseSettings):
         default=20, description="Questions a user may ask in any rolling hour; then 429"
     )
     assistant_request_limit: PositiveInt = Field(
-        default=6, description="Model requests one Answer may make, lookups and self-correction included; then it fails"
+        default=12,
+        description="Model requests one Answer may make, lookups and self-correction included; then it fails",
     )
     assistant_eval_path: str = "data/assistant_eval.json"  # latest live eval results, shown on the model card
     seed_dir: str = "data/seed"

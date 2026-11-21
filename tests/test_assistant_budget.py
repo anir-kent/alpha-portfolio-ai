@@ -17,20 +17,20 @@ def runaway():
 def test_a_trajectory_that_keeps_calling_tools_fails_at_the_default_limit_with_every_exchange_anchored(
     app, login, model, settings
 ):
-    assert settings.assistant_request_limit == 6
+    assert settings.assistant_request_limit == 12
     script = serve(app, runaway())
     advisor = login("advisor")
     turn = ask(advisor, "Look at everything", QUEUE).json()
     assert turn["outcome"] == "failed" and turn["answer"] is None, turn
     assert turn["message"] == BUDGET_MESSAGE
-    assert len(script.requests) == 6  # the seventh request is never sent
+    assert len(script.requests) == 12  # the thirteenth request is never sent
     trajectory = turn["trajectory"]
-    assert trajectory["requests_used"] == 6 and trajectory["request_limit"] == 6
-    assert [s["kind"] for s in trajectory["steps"]] == ["model_request", "tool_call"] * 6
+    assert trajectory["requests_used"] == 12 and trajectory["request_limit"] == 12
+    assert [s["kind"] for s in trajectory["steps"]] == ["model_request", "tool_call"] * 12
     (event,) = events(app, "assistant.failed")
     assert event["reason"] == "budget_exhausted"
     ids = [e["exchange_id"] for e in event["exchanges"]]
-    assert len(ids) == 6 and ids == sorted(ids) and ids[-1] == turn["exchange_id"]
+    assert len(ids) == 12 and ids == sorted(ids) and ids[-1] == turn["exchange_id"]
     (reloaded,) = advisor.get("/api/assistant/conversation").json()["turns"]
     assert (
         reloaded["outcome"] == "failed"

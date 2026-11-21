@@ -139,8 +139,8 @@ The Assistant graph has four nodes:
 
 | Node | What it does |
 |---|---|
-| `agent` | One model request: call a tool or give a candidate reply |
-| `tools` | Runs the requested read-only lookups |
+| `copilot` | One model request: call tools or give a candidate reply |
+| one node per lookup (`look_up_queue`, `look_up_portfolio`, ...) | Runs one requested read-only lookup; several calls in one reply run in order |
 | `validate` | Checks the candidate against the guardrails (grounding and PII) |
 | `budget_exhausted` | Ends the turn when the request budget is spent |
 
@@ -167,7 +167,7 @@ Current default limits are:
 | Questions per Conversation | 50 |
 | Questions per user per rolling hour | 20 |
 
-The six-request allowance includes requests used after tools and during correction. There is **no explicit token budget**. Exceeding the request allowance fails the turn as `budget_exhausted`.
+The twelve-request allowance includes requests used after tools and during correction. There is **no explicit token budget**. Exceeding the request allowance fails the turn as `budget_exhausted`.
 
 Tools run sequentially on the caller’s event loop to preserve the database-session binding. The final Answer arrives as a whole; tool activity is not streamed token by token.
 

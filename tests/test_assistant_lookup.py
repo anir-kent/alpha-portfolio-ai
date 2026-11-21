@@ -153,7 +153,7 @@ def test_governance_capture_health_counts_trajectories_and_the_share_of_turns_th
     assert health["lookup_share"] == 0.5
 
 
-def test_a_question_needing_one_lookup_is_a_two_request_agent_tools_agent_trajectory(app, login, model):
+def test_a_question_needing_one_lookup_is_a_two_request_copilot_lookup_copilot_trajectory(app, login, model):
     """Ticket 03: the Assistant graph's tracer bullet, on a scripted fake chat model (the offline twin of a live
     Suggested Question)."""
     advisor = login("advisor")
@@ -172,5 +172,5 @@ def test_a_question_needing_one_lookup_is_a_two_request_agent_tools_agent_trajec
     auditor = login("auditor")
     exchanges = [e for e in events(app, "assistant.answered")[-1]["exchanges"]]
     nodes = [auditor.get(f"/api/llm/exchanges/{e['exchange_id']}").json()["graph_node"] for e in exchanges]
-    assert nodes == ["agent", "agent"]  # each model request was the `agent` Graph Node's; `tools` makes none
+    assert nodes == ["copilot", "copilot"]  # each model request was the `copilot` Graph Node's; tool nodes make none
     assert auditor.get("/api/audit/verify").json()["valid"]

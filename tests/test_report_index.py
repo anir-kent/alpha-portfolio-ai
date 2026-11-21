@@ -15,10 +15,11 @@ from langchain_core.vectorstores import InMemoryVectorStore
 from sqlalchemy import select
 
 from app import audit
+from app.chat_model import NoRetryClientV2
 from app.db import AuditEventRow, LlmExchangeRow, ReportChunkRow
 from app.main import create_app
 from app.prompts import RETRIEVAL_QUERIES
-from app.report_index import NoRetryClientV2, get_reranker
+from app.report_index import get_reranker
 from tests.fake_chat import FakeChatModel, serve_chat
 from tests.fake_index import FakeReranker
 from tests.uploads import upload

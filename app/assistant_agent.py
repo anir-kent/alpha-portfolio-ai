@@ -1,24 +1,27 @@
-"""The Assistant's LLM Graph and its safe, persisted per-turn Trajectory (ADR-0011).
+"""The Copilot graph and its safe, persisted per-turn Trajectory (ADR-0011; spec: LLM layer, Graph shape).
 
-The graph is LangGraph's documented tool-calling agent (Workflows and agents) as an explicit `StateGraph` over
-`MessagesState`: an `agent` Graph Node (`model.bind_tools(tools)`), a prebuilt `ToolNode` named `tools`, a conditional
-edge `agent -> tools | validate` (the prebuilt `tools_condition`) and an edge `tools -> agent`. `validate` checks the candidate reply: it
-ends the turn, sends the model its ungrounded Claims once (the reflection edge `validate -> agent`), or rejects a PII
-reply. The request budget is a model-call counter in the state, checked in the edges into `agent`.
+The graph is hand-built, with no prebuilt agent helpers: a `copilot` Graph Node (`model.bind_tools(tools)`), one named
+Graph Node per lookup tool, and a conditional edge that routes each tool call of the model's reply to its tool's node,
+or to `validate` when the reply made none. Several calls in one reply run in order, one node after the other, on the
+turn's Session. Each tool node goes on to the next pending call's node, or back to `copilot`. `validate` checks the
+candidate reply: it ends the turn, sends the model its ungrounded Claims once (the Self-correction edge
+`validate -> copilot`), or rejects a PII reply. The Request budget is the `request_count` in the workflow state,
+checked in the edges into `copilot`.
 """
 
 import json
-import threading
+from collections import Counter
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Literal
+from typing import Literal, TypedDict
 
 from langchain.tools import ToolRuntime, tool
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.language_models import BaseChatModel
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolCall, ToolMessage
+from langchain_core.runnables import RunnableConfig
+from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, MessagesState, StateGraph
-from langgraph.prebuilt import ToolNode, tools_condition
 from langgraph.runtime import Runtime
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -39,9 +42,9 @@ Review = Callable[["AssistantDeps", dict], list[ClaimResult]]
 NOT_PERMITTED = "not found or not permitted for your role"
 
 BUDGET_EXHAUSTED = "budget_exhausted"
-AGENT = "agent"
-TOOLS = "tools"
+COPILOT_NODE = "copilot"
 VALIDATE = "validate"
+MAX_CALLS_PER_REPLY = 32  # sizes the graph's recursion backstop only: the Request budget is what ends a turn
 
 
 class TrajectoryStep(BaseModel):
@@ -114,11 +117,6 @@ def _screen(
     return screen_context.build(deps.db, deps.market, deps.user, screen, deps.settings, figure_prefix=prefix)
 
 
-# ToolNode runs the tool calls of one model reply on worker threads. They share the turn's Session and state, so the
-# tools take turns, as ADR-0010's sequential tools did.
-_TOOLS_TAKE_TURNS = threading.Lock()
-
-
 def _record(deps: AssistantDeps, name: str, arguments: dict[str, str], summary: str) -> None:
     """A tool call's step, placed after the model request that made it."""
     deps.add_step(TrajectoryStep(kind="tool_call", name=name, arguments=arguments, result_summary=summary))
@@ -172,10 +170,9 @@ def look_up_queue(runtime: ToolRuntime[AssistantContext], filters: QueueFilters 
             return "queue: no completed Analysis Run"
         return _counted("queue", data["total_rows"], len(data["rows"]), "rows")
 
-    with _TOOLS_TAKE_TURNS:
-        deps, arguments = runtime.context.deps, _arguments(filters)
-        context = _screen(deps, "queue", arguments, _lookup_prefix(runtime))
-        return _result(deps, "look_up_queue", arguments, context, summarise)
+    deps, arguments = runtime.context.deps, _arguments(filters)
+    context = _screen(deps, "queue", arguments, _lookup_prefix(runtime))
+    return _result(deps, "look_up_queue", arguments, context, summarise)
 
 
 @tool
@@ -187,10 +184,9 @@ def look_up_portfolio(portfolio_id: str, runtime: ToolRuntime[AssistantContext])
         drift = data["portfolio_drift_pp"]
         return summary + (f", drift {drift} pp" if drift is not None else "")
 
-    with _TOOLS_TAKE_TURNS:
-        deps, arguments = runtime.context.deps, {"portfolio_id": portfolio_id}
-        context = _screen(deps, "portfolio", arguments, f"portfolio.{portfolio_id}.")
-        return _result(deps, "look_up_portfolio", arguments, context, summarise)
+    deps, arguments = runtime.context.deps, {"portfolio_id": portfolio_id}
+    context = _screen(deps, "portfolio", arguments, f"portfolio.{portfolio_id}.")
+    return _result(deps, "look_up_portfolio", arguments, context, summarise)
 
 
 @tool
@@ -206,12 +202,11 @@ def look_up_recommendation(recommendation_id: str, runtime: ToolRuntime[Assistan
             f"recommendation {recommendation_id}: {lines} trade lines, {breaches} breach{'' if breaches == 1 else 'es'}"
         )
 
-    with _TOOLS_TAKE_TURNS:
-        deps = runtime.context.deps
-        prefix = screen_context.recommendation_figure_prefix(deps.db, recommendation_id)
-        arguments = {"recommendation_id": recommendation_id}
-        context = _screen(deps, "recommendation", arguments, prefix)
-        return _result(deps, "look_up_recommendation", arguments, context, summarise)
+    deps = runtime.context.deps
+    prefix = screen_context.recommendation_figure_prefix(deps.db, recommendation_id)
+    arguments = {"recommendation_id": recommendation_id}
+    context = _screen(deps, "recommendation", arguments, prefix)
+    return _result(deps, "look_up_recommendation", arguments, context, summarise)
 
 
 @tool
@@ -221,9 +216,8 @@ def look_up_approvals(runtime: ToolRuntime[AssistantContext]) -> str:
     def summarise(data: dict) -> str:
         return _counted("approvals", data["total_items"], len(data["items"]), "items")
 
-    with _TOOLS_TAKE_TURNS:
-        deps = runtime.context.deps
-        return _result(deps, "look_up_approvals", {}, _screen(deps, "approvals", {}), summarise)
+    deps = runtime.context.deps
+    return _result(deps, "look_up_approvals", {}, _screen(deps, "approvals", {}), summarise)
 
 
 @tool
@@ -234,19 +228,17 @@ def look_up_audit(runtime: ToolRuntime[AssistantContext], filters: AuditFilters 
     def summarise(data: dict) -> str:
         return _counted("audit", data["total_events"], len(data["events"]), "events")
 
-    with _TOOLS_TAKE_TURNS:
-        deps, arguments = runtime.context.deps, _arguments(filters)
-        context = _screen(deps, "audit", arguments, _lookup_prefix(runtime))
-        return _result(deps, "look_up_audit", arguments, context, summarise)
+    deps, arguments = runtime.context.deps, _arguments(filters)
+    context = _screen(deps, "audit", arguments, _lookup_prefix(runtime))
+    return _result(deps, "look_up_audit", arguments, context, summarise)
 
 
 @tool
 def look_up_governance(runtime: ToolRuntime[AssistantContext]) -> str:
     """Look up the governance model card: models, prompt versions, controls and the Assistant's limits."""
-    with _TOOLS_TAKE_TURNS:
-        deps = runtime.context.deps
-        context = _screen(deps, "governance", {})
-        return _result(deps, "look_up_governance", {}, context, lambda data: "governance: model card")
+    deps = runtime.context.deps
+    context = _screen(deps, "governance", {})
+    return _result(deps, "look_up_governance", {}, context, lambda data: "governance: model card")
 
 
 @tool
@@ -257,11 +249,10 @@ def list_approved_insights(runtime: ToolRuntime[AssistantContext], sector: str |
     def summarise(data: dict) -> str:
         return f"insights{f' ({sector})' if sector is not None else ''}: {data['total_insights']} approved"
 
-    with _TOOLS_TAKE_TURNS:
-        deps = runtime.context.deps
-        arguments = {"sector": sector} if sector is not None else {}
-        context = screen_context.approved_insights(deps.db, deps.user, sector)
-        return _result(deps, "list_approved_insights", arguments, context, summarise)
+    deps = runtime.context.deps
+    arguments = {"sector": sector} if sector is not None else {}
+    context = screen_context.approved_insights(deps.db, deps.user, sector)
+    return _result(deps, "list_approved_insights", arguments, context, summarise)
 
 
 ASSISTANT_TOOLS = (
@@ -273,13 +264,25 @@ ASSISTANT_TOOLS = (
     look_up_governance,
     list_approved_insights,
 )
+TOOLS_BY_NAME = {lookup.name: lookup for lookup in ASSISTANT_TOOLS}
 
 
-class AssistantState(MessagesState):
-    """The messages plus what the routing edges read: model calls made, whether the reflection retry was used, and how
-    the turn ended (`answer` until a node ends it another way)."""
+class AnalysisRunRef(TypedDict):
+    id: int
+    status: str
 
-    model_calls: int
+
+class CopilotState(MessagesState):
+    """The Conversation's messages, the workflow state and what the routing edges read.
+
+    The workflow state is what the Copilot works on: the current Analysis Run, the Focused Client, the result cards
+    produced this turn and the model requests made (the Request budget). The routing edges also read whether the
+    Self-correction retry was used, and how the turn ended (`answer` until a node ends it another way)."""
+
+    analysis_run: AnalysisRunRef | None
+    focused_client: str | None  # the Focused Client's id
+    result_cards: list[dict]
+    request_count: int
     retried: bool
     ending: Literal["answer", "pii", "budget_exhausted"]
 
@@ -292,12 +295,74 @@ class BudgetExhausted(Exception):
     """The turn used its request budget (`APP_ASSISTANT_REQUEST_LIMIT`) without a final reply."""
 
 
-def agent(state: AssistantState, runtime: Runtime[AssistantContext]) -> dict:
-    """One model request: the model decides to call a tool or to reply."""
+def copilot(state: CopilotState, runtime: Runtime[AssistantContext]) -> dict:
+    """One model request: the model decides to call tools or to reply. A call to a tool the model was not given is
+    answered here, with the error the model sees, so the reply's other calls still run through their nodes."""
     context = runtime.context
     model = context.model.bind_tools(list(ASSISTANT_TOOLS))
     reply = model.invoke([SystemMessage(system_prompt(context.request)), *state["messages"]])
-    return {"messages": [reply], "model_calls": state.get("model_calls", 0) + 1}
+    unknown = [
+        ToolMessage(
+            f"Error: {tool_call['name']} is not a valid tool, try one of [{', '.join(TOOLS_BY_NAME)}].",
+            name=tool_call["name"],
+            tool_call_id=tool_call["id"],
+            status="error",
+        )
+        for tool_call in reply.tool_calls
+        if tool_call["name"] not in TOOLS_BY_NAME
+    ]
+    return {"messages": [reply, *unknown], "request_count": state.get("request_count", 0) + 1}
+
+
+def _pending_calls(state: CopilotState) -> list[ToolCall]:
+    """The latest model reply's tool calls that have no result after it yet, in the order the model made them. Call
+    ids need not be unique (a model may reuse one, within a reply or across replies), so results are counted per id
+    after the reply: calls run in order, so the first n calls with an id are the ones its n results answer."""
+    messages = state["messages"]
+    reply_at = max(n for n, message in enumerate(messages) if isinstance(message, AIMessage))
+    reply = messages[reply_at]
+    assert isinstance(reply, AIMessage)
+    results = Counter(message.tool_call_id for message in messages[reply_at + 1 :] if isinstance(message, ToolMessage))
+    pending = []
+    for tool_call in reply.tool_calls:
+        call_id = tool_call["id"] or ""
+        if results[call_id]:
+            results[call_id] -= 1
+        else:
+            pending.append(tool_call)
+    return pending
+
+
+def _tool_node(lookup: BaseTool) -> Callable[..., dict]:
+    """The Graph Node that runs the next pending call, which is a call of `lookup`, on the turn's Session. A tool that
+    raises fails the turn (no tool retries)."""
+
+    def run_lookup(state: CopilotState, runtime: Runtime[AssistantContext], config: RunnableConfig) -> dict:
+        call = _pending_calls(state)[0]
+        tool_runtime = ToolRuntime(
+            state=state,
+            context=runtime.context,
+            config=config,
+            stream_writer=runtime.stream_writer,
+            tool_call_id=call["id"],
+            store=runtime.store,
+        )
+        result = lookup.invoke({**call, "args": {**call["args"], "runtime": tool_runtime}}, config)
+        return {"messages": [result]}
+
+    return run_lookup
+
+
+def route_tool_calls(state: CopilotState, runtime: Runtime[AssistantContext]) -> str:
+    """`copilot` and each tool node: on to the node of the next pending tool call, so a reply's calls run in order.
+    With none pending, a tool node goes back to `copilot` (if the Request budget allows) and `copilot`, whose reply
+    then made no call, goes to `validate`."""
+    pending = _pending_calls(state)
+    if pending:
+        return pending[0]["name"]
+    if isinstance(state["messages"][-1], ToolMessage):  # also a reply whose only calls were to tools it was not given
+        return route_to_copilot(state, runtime)
+    return VALIDATE
 
 
 def retry_message(failing: list[ClaimResult]) -> str:
@@ -309,7 +374,7 @@ def retry_message(failing: list[ClaimResult]) -> str:
     )
 
 
-def validate(state: AssistantState, runtime: Runtime[AssistantContext]) -> dict:
+def validate(state: CopilotState, runtime: Runtime[AssistantContext]) -> dict:
     """The evaluator of the evaluator-optimizer loop: checks the candidate reply against the deterministic guardrails.
     A reply naming a Client ends the turn (`pii`). Ungrounded Claims send the model their list once; after that retry
     they are kept (the caller flags them). A reply that is not a JSON object passes, for the caller to fail."""
@@ -329,47 +394,47 @@ def validate(state: AssistantState, runtime: Runtime[AssistantContext]) -> dict:
     return {}
 
 
-def route_validate(state: AssistantState, runtime: Runtime[AssistantContext]) -> str:
-    """`validate -> END` (accepted, retry already used, or PII rejected), or back to `agent` with the feedback, if the
-    request budget allows another run."""
-    if state.get("ending") != "pii" and isinstance(state["messages"][-1], HumanMessage):  # the reflection feedback
-        return route_to_agent(state, runtime)
+def route_validate(state: CopilotState, runtime: Runtime[AssistantContext]) -> str:
+    """`validate -> END` (accepted, retry already used, or PII rejected), or back to `copilot` with the feedback, if
+    the request budget allows another run."""
+    if state.get("ending") != "pii" and isinstance(state["messages"][-1], HumanMessage):  # the Self-correction feedback
+        return route_to_copilot(state, runtime)
     return END
 
 
-def budget_spent(state: AssistantState, context: AssistantContext) -> bool:
-    return state.get("model_calls", 0) >= context.deps.settings.assistant_request_limit
+def budget_spent(state: CopilotState, context: AssistantContext) -> bool:
+    return state.get("request_count", 0) >= context.deps.settings.assistant_request_limit
 
 
-def route_to_agent(state: AssistantState, runtime: Runtime[AssistantContext]) -> str:
-    """The request budget: checked in routing before each `agent` run."""
+def route_to_copilot(state: CopilotState, runtime: Runtime[AssistantContext]) -> str:
+    """The request budget: checked in routing before each `copilot` run."""
     if budget_spent(state, runtime.context):
         return BUDGET_EXHAUSTED
-    return AGENT
+    return COPILOT_NODE
 
 
-def budget_exhausted(state: AssistantState) -> dict:
+def budget_exhausted(state: CopilotState) -> dict:
     return {"ending": "budget_exhausted"}
 
 
 def _build_graph():
-    # handle_tool_errors=False: a bad tool call fails the turn, as before (no tool retries).
+    lookups = list(TOOLS_BY_NAME)
+    graph = StateGraph(CopilotState, context_schema=AssistantContext).add_node(COPILOT_NODE, copilot)
+    for lookup in ASSISTANT_TOOLS:
+        graph.add_node(lookup.name, _tool_node(lookup))
+        graph.add_conditional_edges(lookup.name, route_tool_calls, [*lookups, COPILOT_NODE, BUDGET_EXHAUSTED])
     return (
-        StateGraph(AssistantState, context_schema=AssistantContext)
-        .add_node(AGENT, agent)
-        .add_node(TOOLS, ToolNode(list(ASSISTANT_TOOLS), handle_tool_errors=False))
-        .add_node(VALIDATE, validate)
+        graph.add_node(VALIDATE, validate)
         .add_node(BUDGET_EXHAUSTED, budget_exhausted)
-        .add_conditional_edges(START, route_to_agent, [AGENT, BUDGET_EXHAUSTED])
-        .add_conditional_edges(AGENT, tools_condition, {"tools": TOOLS, END: VALIDATE})
-        .add_conditional_edges(TOOLS, route_to_agent, [AGENT, BUDGET_EXHAUSTED])
-        .add_conditional_edges(VALIDATE, route_validate, [AGENT, BUDGET_EXHAUSTED, END])
+        .add_conditional_edges(START, route_to_copilot, [COPILOT_NODE, BUDGET_EXHAUSTED])
+        .add_conditional_edges(COPILOT_NODE, route_tool_calls, [*lookups, VALIDATE, COPILOT_NODE, BUDGET_EXHAUSTED])
+        .add_conditional_edges(VALIDATE, route_validate, [COPILOT_NODE, BUDGET_EXHAUSTED, END])
         .add_edge(BUDGET_EXHAUSTED, END)
-        .compile(name="assistant")
+        .compile(name="copilot")
     )
 
 
-ASSISTANT = _build_graph()
+COPILOT = _build_graph()
 
 
 def run_assistant(
@@ -382,13 +447,22 @@ def run_assistant(
     """The reply object the Assistant graph ends the turn with, which has passed `review` or is the second draft (its
     ungrounded Claims are for the caller to flag). Raises PiiExposed, or BudgetExhausted when the request budget ran
     out. `callbacks` see every model call, and each call's Graph Node."""
-    state = ASSISTANT.invoke(
-        {"messages": [HumanMessage(request.user)], "model_calls": 0, "retried": False, "ending": "answer"},
+    state = COPILOT.invoke(
+        {
+            "messages": [HumanMessage(request.user)],
+            "analysis_run": None,
+            "focused_client": None,
+            "result_cards": [],
+            "request_count": 0,
+            "retried": False,
+            "ending": "answer",
+        },
         {
             "callbacks": callbacks,
             "metadata": {"llm_task": request.task, "llm_prompt_version": request.prompt_version},
-            # A backstop only: the budget edge ends the turn first (a model call is at most agent + tools + validate).
-            "recursion_limit": 3 * deps.settings.assistant_request_limit + 5,
+            # A backstop only: the budget edge ends the turn first. Each model request is one `copilot` step, one step
+            # per tool call it makes, and `validate`.
+            "recursion_limit": (3 + MAX_CALLS_PER_REPLY) * deps.settings.assistant_request_limit + 5,
         },
         context=AssistantContext(model=model, deps=deps, request=request, review=review),
     )

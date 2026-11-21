@@ -1,5 +1,6 @@
 """The one provider seam (ADR-0011): `get_chat_model(settings)` is the LangChain chat model every LLM Graph runs on, and
-the only module that names a provider package.
+this is the only module that names a provider package (an architecture guard enforces it). The Report Index's embeddings
+and reranker (ADR-0012) are built here too: `get_embeddings` and `get_reranker`.
 
 The provider comes from the base URL. An openrouter.ai URL gets the dedicated OpenRouter integration, with the app's
 attribution title and `provider: {require_parameters: true}`, so OpenRouter routes only to an endpoint that honours
@@ -9,13 +10,20 @@ is one the capture callback sees. Temperature is sent only when set, because som
 then finds no endpoint.
 """
 
+from typing import Any
 from urllib.parse import urlparse
 
+import cohere
 import httpx
 import openrouter
 from langchain.chat_models import init_chat_model
+from langchain_cohere import CohereRerank
+from langchain_core.documents import BaseDocumentCompressor
+from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
+from langchain_openai import OpenAIEmbeddings
 from openrouter.utils import BackoffStrategy, RetryConfig
+from pydantic import SecretStr
 
 from app.llm import OPENROUTER_TITLE
 from app.settings import Settings
@@ -71,3 +79,33 @@ def endpoint_host(model: BaseChatModel) -> str | None:
     """The host `model` sends to, or None for a model with no endpoint (a test double)."""
     base_url = getattr(model, "openrouter_api_base", None) or getattr(model, "openai_api_base", None)
     return urlparse(base_url).hostname if base_url else None
+
+
+def get_embeddings(settings: Settings) -> Embeddings:
+    """Embeddings through the OpenAI-compatible endpoint the chat model uses. SDK retries are off, as for the chat model."""
+    return OpenAIEmbeddings(
+        model=settings.embedding_model,
+        openai_api_key=SecretStr(settings.llm_api_key),
+        openai_api_base=settings.llm_base_url,
+        check_embedding_ctx_length=False,  # a gateway's models are not tiktoken-known: send the text as is
+        max_retries=0,
+    )
+
+
+class NoRetryClientV2(cohere.ClientV2):
+    """The Cohere client with SDK retries off: its default is two retries per request, hidden from the audit trail (the
+    same rule as the chat model's `max_retries=0`, ADR-0011). A failed rerank fails the extraction."""
+
+    def rerank(self, *, request_options: Any = None, **kwargs: Any) -> Any:
+        return super().rerank(request_options={**(request_options or {}), "max_retries": 0}, **kwargs)
+
+
+def get_reranker(settings: Settings) -> BaseDocumentCompressor:
+    """Cohere's cross-encoder, keeping `rerank_top_n` Chunks per query. Raises `RuntimeError` when no key is set."""
+    if not settings.cohere_api_key:
+        raise RuntimeError("APP_COHERE_API_KEY must be set to rerank Chunks")
+    return CohereRerank(
+        model=settings.rerank_model,
+        top_n=settings.rerank_top_n,
+        client=NoRetryClientV2(settings.cohere_api_key, client_name="langchain:partner"),
+    )
