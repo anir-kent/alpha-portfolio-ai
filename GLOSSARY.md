@@ -82,7 +82,7 @@ _Avoid_: Vector DB, embeddings, collection (on their own)
 
 **Retrieval Query**:
 One fixed, versioned query per taxonomy subject used to retrieve candidate Chunks from a Report during Insight extraction.
-_Avoid_: Prompt, search, question (a Question is asked of the Assistant)
+_Avoid_: Prompt, search, question (a Question is asked of the Copilot)
 
 **Retrieval Provenance**:
 What retrieval did for one Insight extraction, recorded on its `insight_extracted` Audit Event: the Retrieval Queries, the retrieved and reranked Chunk ids with pages, scores and ranks, and the embedding, rerank and chunker versions.
@@ -146,22 +146,26 @@ _Avoid_: Step limit, max iterations, quota
 The one retry an Answer's first draft gets when grounding rejects some of its Claims: the model is told each failing Claim and its issues, and Claims still ungrounded in the second draft are kept, flagged. A draft exposing PII is never self-corrected.
 _Avoid_: Reflection, repair, regeneration
 
-### Assistant
+### Copilot
 
-**Assistant**:
-The read-only conversational helper available on every screen that answers Questions about the platform's own data and workings, using only what the asking user is permitted to see. It never acts and never produces figures the engine did not compute.
-_Avoid_: Chatbot, copilot, agent
+**Copilot**:
+The conversational helper available on every screen. For every role it answers Questions about the platform's own data and workings, using only what the asking user is permitted to see. For an Advisor it also nudges towards Copilot Functions and runs one only when the Advisor picks it. It may prepare and save work, such as starting an Analysis Run, but never makes a Decision or an Insight Review, never executes a trade, and never produces figures the engine did not compute.
+_Avoid_: Assistant, chatbot, agent
+
+**Copilot Function**:
+One named operation the Copilot can choose to run for an Advisor, such as Run Analysis or proposing Trade Lines, described so the Copilot can tell when it applies. It refuses, with the reason, when it cannot be done, for example when there is no current Analysis Run. A Copilot Function that changes something waits for the Advisor's approval and is recorded as an Audit Event.
+_Avoid_: Tool, command, skill, action
 
 **Conversation**:
-The sequence of Questions and Answers one user has with the Assistant during one login session; it ends at logout or session expiry and cannot be resumed.
+The sequence of Questions and Answers one user has with the Copilot during one login session; it ends at logout or session expiry and cannot be resumed.
 _Avoid_: Chat, thread, session
 
 **Question**:
-One message a user sends to the Assistant, together with the Screen Context current when it was asked.
+One message a user sends to the Copilot, together with the Screen Context current when it was asked.
 _Avoid_: Prompt, query
 
 **Answer**:
-The Assistant's reply to one Question, made of Claims that are grounding-checked like any other LLM output.
+The Copilot's reply to one Question, made of Claims that are grounding-checked like any other LLM output.
 _Avoid_: Response, completion
 
 **Screen Context**:
@@ -169,8 +173,16 @@ The data and metadata behind the screen the user is on, rebuilt by the server fr
 _Avoid_: Page data, context window
 
 **Suggested Question**:
-A predefined Question offered on a screen. A shortcut: asking one is asking an ordinary Question, and the Assistant answers it live like any other.
+A predefined Question offered on a screen. A shortcut: asking one is asking an ordinary Question, and the Copilot answers it live like any other.
 _Avoid_: Canned question, FAQ
+
+**Focused Client**:
+The one Client a Conversation's Copilot Functions currently act on, set when the Advisor picks or names a Client, or opens the Copilot from that Client's Portfolio. A Conversation has at most one at a time.
+_Avoid_: Selected client, current client, active account
+
+**Suggested Function**:
+A next step the Copilot offers the Advisor alongside an Answer. Picking one is a shortcut for asking for it; the Copilot then decides what to run.
+_Avoid_: Button, action, shortcut
 
 **Out-of-Scope Refusal**:
 The fixed Answer given to a Question outside the platform's domain, such as general investment advice, market predictions or Clients the user cannot see.
