@@ -6,7 +6,7 @@ See spec: Focused Client stories, Tools.
 
 **Blocked by:** 02
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] `focus_client` sets, changes and clears the Focused Client by id or name, and the turn's workflow state reflects it
 - [x] Name matching never returns a Client the user cannot see; ambiguous names return candidates

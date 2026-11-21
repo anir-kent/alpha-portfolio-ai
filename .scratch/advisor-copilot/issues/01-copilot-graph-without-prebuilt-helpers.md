@@ -13,7 +13,7 @@ See spec: `.scratch/advisor-copilot/spec.md` (LLM layer, Graph shape).
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] The compiled graph has one node per lookup tool plus `copilot`, `validate` and `budget_exhausted`, and does not use `ToolNode`, `tools_condition`, `create_react_agent` or `create_agent`
 - [x] Multiple tool calls in one model reply execute in order, and each is captured in the turn's LLM Trajectory

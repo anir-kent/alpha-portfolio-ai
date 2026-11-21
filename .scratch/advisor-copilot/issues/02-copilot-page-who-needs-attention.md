@@ -8,7 +8,7 @@ See spec: Solution, Tools, API, Frontend.
 
 **Blocked by:** 01
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [x] Advisors' landing route is the Copilot page through the existing first-visible-nav rule; other roles' landing is unchanged
 - [x] The page and the drawer share one Conversation, which still ends at logout
