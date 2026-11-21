@@ -538,6 +538,7 @@ def main() -> int:
                 "llm_base_url": env.llm_base_url,
                 "llm_model": env.llm_model,
                 "llm_temperature": env.llm_temperature,
+                "cohere_api_key": env.cohere_api_key,  # the app refuses a live LLM key without it (reranking)
             }
         )
         app = create_app(settings)
