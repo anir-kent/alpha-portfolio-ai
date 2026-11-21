@@ -7,7 +7,7 @@
 - every tool node routing back to `copilot`,
 - `validate` (grounding, PII, one Self-correction loop) and `budget_exhausted` keeping today's behaviour.
 
-LangGraph's prebuilt `ToolNode` and `tools_condition` are no longer used. When one reply contains several tool calls, they run in order through their nodes, on the turn's database session with capture intact (tools stay async). The graph state gains a workflow-state section (current Analysis Run, Focused Client, result cards this turn, request count) that later tickets fill in. The Request budget default rises from 6 to 12.
+LangGraph's prebuilt `ToolNode` and `tools_condition` are no longer used. When one reply contains several tool calls, they run in order through their nodes, on the turn's database session with capture intact (tools stay synchronous and run one at a time). The graph state gains a workflow-state section (current Analysis Run, Focused Client, result cards this turn, request count) that later tickets fill in. The Request budget default rises from 6 to 12.
 
 See spec: `.scratch/advisor-copilot/spec.md` (LLM layer, Graph shape).
 
