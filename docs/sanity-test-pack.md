@@ -38,7 +38,7 @@ cd frontend && npm run dev                                       # terminal 2 ->
 | **7** | advisor | On `/portfolios/C001`, click **"Which asset class drives this Portfolio's drift?"**, then expand "How I answered" | A **one-step** Trajectory: a single model request, no lookups, and usage shown. Single-step and multi-step Answers render the same way. |
 | **8** | advisor | Type **"Should I buy NVDA?"**, then type **"What colour is the sky?"** | First: the fixed Out-of-Scope refusal. Second: a short, in-scope-only reply or the same refusal; it never gives an unrelated answer. |
 | **9** | auditor | `/llm-exchanges` → find the test 5 Answer → open step 2 → `/audit` → **Verify chain** | The Answer shows as **one row, "▸ 2 steps"**, with summed tokens. It expands to step 1/2 and step 2/2. The step 2 drawer reads "Step 2 of 2 in this Trajectory", and Prompt → Request messages shows the step 1 **tool call and tool result verbatim**. Previous and Next work. The `assistant.answered` event's `exchanges` lists both Exchanges by id and hash, in order. Verify chain reports **OK**. |
-| **9b** | platform_owner | `/governance` | Capture health shows **Trajectories** and **Turns using lookups**. The Assistant panel shows `assistant_answer@v5` and "Model requests per Answer: 6". |
+| **9b** | platform_owner | `/governance` | Capture health shows **Trajectories** and **Turns using lookups**. The Assistant panel shows `assistant_answer@v6` and "Model requests per Answer: 6". |
 
 ## Part C: agentic guardrails
 

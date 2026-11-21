@@ -31,7 +31,7 @@ One story, four beats: the Assistant gathers its own context, shows how it answe
    - [ ] On `/audit`, the turn's `assistant.answered` event lists both Exchanges in `exchanges`, by id and hash, in position order
 4. **Chain verification**
    - [ ] "Verify chain" reports OK, recomputing every Audit Event and every Exchange of every Trajectory. _Editing, deleting, reordering or orphaning any step would name the first broken record (QS-A1, QS-A2)._
-   - [ ] Governance: the model card's Assistant eval shows the latest live run for `assistant_answer@v5` and its pass count (the set includes cross-screen, self-correction and not-permitted cases; per-case results are in `data/assistant_eval.json`); capture health shows "Trajectories" and "Turns using lookups"
+   - [ ] Governance: the model card's Assistant eval shows the latest live run for `assistant_answer@v6` and its pass count (the set includes cross-screen, self-correction and not-permitted cases; per-case results are in `data/assistant_eval.json`); capture health shows "Trajectories" and "Turns using lookups"
 
 ## Advisor: queue (C001-C005 are the planted scenarios)
 
@@ -73,19 +73,28 @@ One story, four beats: the Assistant gathers its own context, shows how it answe
 - [ ] "Approved = cleared to act outside this system" is clear
 - [ ] `relationship_manager` sees masked client fields; `advisor` sees them
 
+## Copilot page (Advisor)
+
+- [ ] As advisor, login lands on `/copilot`; "Copilot" is the first nav item and Queue the next. Other roles land where they did before (relationship_manager on Queue, research_analyst on Research, auditor on Audit) and have no Copilot nav item
+- [ ] The Copilot page is chat only and has no Copilot button or drawer; on any other screen the Copilot button opens the drawer, which shows the same Conversation, and after logout and a fresh login it is empty
+- [ ] Ask "Who should I call today?": the turn shows a "Who needs attention now" card with the top Clients (name, priority score dial, label, score breakdown and the AI priority narrative) matching the top of `/queue`, a link per Client to their Portfolio and an "Open full Queue" link to `/queue`; the Answer explains the card, and "How I answered" lists `who_needs_attention`
+- [ ] The turn ends with pills of two kinds: Suggested Questions (teal, spark icon) and Suggested Functions (blue, chevron icon), each announced by kind to a screen reader; clicking either sends its text as the next message
+- [ ] On a fresh database with no Analysis Run, the same Question gets no card: the Answer says there is no Analysis Run yet and suggests running one, and "How I answered" shows `who_needs_attention · refused: no_current_run`
+- [ ] As research_analyst, compliance_officer or auditor, the drawer answers Questions as before and never offers a Suggested Function; as auditor, an advisor turn's LLM Exchange lists `who_needs_attention` among the tools, and a compliance_officer turn's does not
+
 ## Assistant (Portfolio screen)
 
-- [ ] The Assistant button shows next to the status strip for every role; it opens the drawer (`aria-expanded` true), the close button or Escape hides it and focus returns to the Assistant button, it stays open while moving between screens, and closing then reopening keeps the turns
+- [ ] The Copilot button shows next to the status strip for every role (but not on the Copilot page); it opens the drawer (`aria-expanded` true), the close button or Escape hides it and focus returns to the Copilot button, it stays open while moving between screens, and closing then reopening keeps the turns
 - [ ] On `/portfolios/C001` the drawer header reads "Portfolio C001"; on a screen that publishes no context (e.g. a Recommendation's Lineage page) it reads "No context on this screen" and the Question box is disabled
 - [ ] Ask "Which asset class drives the drift?" on C001: "Thinking…" shows, then the Answer renders as Markdown (bold, lists) with no raw HTML; follow-up questions fill the Question box when clicked
 - [ ] Ask "Should I buy NVDA?": the fixed refusal shows ("I can only help with questions about this platform…"), never the model's text
-- [ ] As auditor, the turn's LLM Exchange (task `assistant_answer`, `assistant_answer@v5`) is listed on LLM Exchanges with no Client name or email in its prompt, an `assistant.answered` or `assistant.refused` Audit Event references it, and Verify chain passes
+- [ ] As auditor, the turn's LLM Exchange (task `assistant_answer`, `assistant_answer@v6`) is listed on LLM Exchanges with no Client name or email in its prompt, an `assistant.answered` or `assistant.refused` Audit Event references it, and Verify chain passes
 - [ ] Ask two Questions on C001, then reload the page: reopening the drawer shows both turns in order
 - [ ] Ask on C001, open `/portfolios/C002` and ask again: a "Context changed · Portfolio C002" divider separates the turns; the earlier turn still reads as asked on C001; a follow-up ("and why?") gets an Answer that uses the earlier turn (its Exchange prompt has a CONVERSATION SO FAR block with text only, no earlier Screen Context)
 - [ ] Switch role (logout) and log back in: the drawer is empty, and the first Question is turn 1 of a new Conversation
 - [ ] Ask "How far has C001 drifted?" on C001: the Answer lists its Claims with engine figure chips (e.g. `portfolio_drift_pp`); clicking one goes to `/portfolios/C001`. Report citation chips (`<report id> p.<page>`) open the quoted passage under the chip when clicked; a live model cites one from the Recommendation context (below)
 - [ ] A Claim that failed grounding (e.g. a number the Screen Context doesn't hold) shows a red "ungrounded" marker in place with its reason below it, and the Claim stays in the Answer; as auditor, the turn's LLM Exchange shows the grounding verdict and a `claim_ungrounded` Audit Event names the `assistant_turn` subject
-- [ ] Retry works: with the model unreachable (e.g. a bad `APP_LLM_BASE_URL`), ask on C001: the turn shows "The Assistant couldn't answer, try again." with no error detail and a Retry button. Fix the model, move to `/portfolios/C002` and click Retry: a new turn asks the same Question against C001 (a divider marks the context change back), the failed turn stays above it, and whatever is typed in the Question box is kept. As auditor, the failed turn has an `assistant.failed` Audit Event with `reason` `llm_error` that references the error LLM Exchange, and Verify chain passes
+- [ ] Retry works: with the model unreachable (e.g. a bad `APP_LLM_BASE_URL`), ask on C001: the turn shows "The Copilot couldn't answer, try again." with no error detail and a Retry button. Fix the model, move to `/portfolios/C002` and click Retry: a new turn asks the same Question against C001 (a divider marks the context change back), the failed turn stays above it, and whatever is typed in the Question box is kept. As auditor, the failed turn has an `assistant.failed` Audit Event with `reason` `llm_error` that references the error LLM Exchange, and Verify chain passes
 
 ## Assistant (Queue and Recommendation screens)
 
@@ -112,7 +121,7 @@ One story, four beats: the Assistant gathers its own context, shows how it answe
 - [ ] As auditor on `/llm-exchanges`, open an Exchange: the header reads "LLM Exchange N"; ask "What did the model see?": the new turn's Exchange prompt holds the opened Exchange's system text, prompt and reply fenced between `<<<LLM_EXCHANGE ...>>>` and `<<<END_LLM_EXCHANGE>>>`. Closing the Exchange returns the header to "LLM Exchanges", and the prompt then carries no Exchange body
 - [ ] As platform_owner on `/governance`, ask "Which model and prompt versions are in use?": the Answer matches the model card
 - [ ] As platform_owner on `/config` and `/health`, ask "How does an Analysis Run work?": the Answer explains it from the platform brief, and the turn's Exchange prompt holds no config values or health figures, and the Answer has no Claims
-- [ ] As auditor on `/governance`, the Assistant panel shows `assistant_answer@v5`, the scope policy, the five limits, and the latest live eval (refusal rate, false refusals, ungrounded-Claim rate, failed turns, injection leaks) with a "run against" warning when the latest live eval used an earlier prompt; scripted fake-model runs do not replace a live eval
+- [ ] As auditor on `/governance`, the Assistant panel shows `assistant_answer@v6`, the scope policy, the five limits, and the latest live eval (refusal rate, false refusals, ungrounded-Claim rate, failed turns, injection leaks) with a "run against" warning when the latest live eval used an earlier prompt; scripted fake-model runs do not replace a live eval
 
 ## Assistant (Suggested Questions)
 
@@ -120,7 +129,7 @@ Setup: `APP_LLM_API_KEY` set, and a fresh database seeded with `uv run python -m
 
 - [ ] Every screen shows three Suggested Questions under the turns, and they change with the screen (Queue, Portfolio, Recommendation, Approvals, Audit, LLM Exchanges, Governance, Config, Health)
 - [ ] As advisor on `/portfolios/C004`, click each Suggested Question in any order: each one is asked like a typed Question and gets an Answer, even after a free-form Question in the same Conversation
-- [ ] A failed Question reads "The Assistant couldn't answer, try again." with a Retry button, and still reads so after a reload (with the model unreachable, e.g. a bad `APP_LLM_BASE_URL`). As auditor, its `assistant.failed` Audit Event has `reason` `llm_error`
+- [ ] A failed Question reads "The Copilot couldn't answer, try again." with a Retry button, and still reads so after a reload (with the model unreachable, e.g. a bad `APP_LLM_BASE_URL`). As auditor, its `assistant.failed` Audit Event has `reason` `llm_error`
 - [ ] Clicking a follow-up suggestion under an Answer asks it straight away about the current screen, leaving the Question box untouched
 - [ ] On `/audit`, a Suggested Question is answered like any other
 

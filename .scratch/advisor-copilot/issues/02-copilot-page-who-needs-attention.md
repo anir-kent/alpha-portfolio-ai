@@ -10,12 +10,12 @@ See spec: Solution, Tools, API, Frontend.
 
 **Status:** ready-for-agent
 
-- [ ] Advisors' landing route is the Copilot page through the existing first-visible-nav rule; other roles' landing is unchanged
-- [ ] The page and the drawer share one Conversation, which still ends at logout
-- [ ] `who_needs_attention` has its own graph node and a description that states what it needs and what usually follows it
-- [ ] Its card's figures match the Queue endpoint for the same run
-- [ ] With no current run, the tool returns `no_current_run` as a tool result, not an exception, and the turn completes
-- [ ] The Answer carries LLM-chosen Suggested Questions and Suggested Functions; the UI shows them as pills of two kinds, and a click sends the text as a message
-- [ ] Advisors' model requests include the Copilot Function tools; other roles' include only the read-only lookups
-- [ ] Copy and UI components say Copilot, not Assistant
-- [ ] Tests on the HTTP API seam with a scripted model cover the above
+- [x] Advisors' landing route is the Copilot page through the existing first-visible-nav rule; other roles' landing is unchanged
+- [x] The page and the drawer share one Conversation, which still ends at logout
+- [x] `who_needs_attention` has its own graph node and a description that states what it needs and what usually follows it
+- [x] Its card's figures match the Queue endpoint for the same run
+- [x] With no current run, the tool returns `no_current_run` as a tool result, not an exception, and the turn completes
+- [x] The Answer carries LLM-chosen Suggested Questions and Suggested Functions; the UI shows them as pills of two kinds, and a click sends the text as a message
+- [x] Advisors' model requests include the Copilot Function tools; other roles' include only the read-only lookups
+- [x] Copy and UI components say Copilot, not Assistant
+- [x] Tests on the HTTP API seam with a scripted model cover the above

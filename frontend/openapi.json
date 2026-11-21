@@ -417,13 +417,13 @@
         }
       }
     },
-    "/api/assistant/questions": {
+    "/api/copilot/questions": {
       "post": {
         "tags": [
-          "assistant"
+          "copilot"
         ],
         "summary": "Ask",
-        "operationId": "askAssistant",
+        "operationId": "askCopilot",
         "requestBody": {
           "content": {
             "application/json": {
@@ -478,14 +478,14 @@
         }
       }
     },
-    "/api/assistant/conversation": {
+    "/api/copilot/conversation": {
       "get": {
         "tags": [
-          "assistant"
+          "copilot"
         ],
         "summary": "Conversation",
         "description": "The current login session's Conversation, turns in order, for rendering after a reload.",
-        "operationId": "getAssistantConversation",
+        "operationId": "getCopilotConversation",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -503,10 +503,10 @@
         }
       }
     },
-    "/api/assistant/suggested-questions": {
+    "/api/copilot/suggested-questions": {
       "get": {
         "tags": [
-          "assistant"
+          "copilot"
         ],
         "summary": "Suggested Questions",
         "description": "The screen kind's three Suggested Questions: shortcuts, each asked as an ordinary Question.",
@@ -518,6 +518,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "copilot",
                 "queue",
                 "portfolio",
                 "recommendation",
@@ -1999,6 +2000,24 @@
         "title": "AiStepOut",
         "description": "How far to rely on one AI step. No prompt or reply text; the Exchange id only for roles holding `llm:read`."
       },
+      "AnalysisRunRef": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "AnalysisRunRef"
+      },
       "Answer": {
         "properties": {
           "markdown": {
@@ -2018,6 +2037,14 @@
             },
             "type": "array",
             "title": "Follow Up Questions"
+          },
+          "suggested_functions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggested Functions",
+            "default": []
           }
         },
         "type": "object",
@@ -2341,6 +2368,56 @@
           "request_limit"
         ],
         "title": "AssistantLimits"
+      },
+      "AttentionCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "who_needs_attention",
+            "title": "Kind",
+            "default": "who_needs_attention"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "total_clients": {
+            "type": "integer",
+            "title": "Total Clients"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/QueueRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link",
+            "default": "/queue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "as_of",
+          "total_clients",
+          "rows"
+        ],
+        "title": "AttentionCard",
+        "description": "Who needs attention now: the top rows of the current Analysis Run's Queue, as the Queue endpoint serves them."
       },
       "AuditEvent": {
         "properties": {
@@ -5715,6 +5792,7 @@
           "kind": {
             "type": "string",
             "enum": [
+              "copilot",
               "queue",
               "portfolio",
               "recommendation",
@@ -5838,6 +5916,7 @@
           "kind": {
             "type": "string",
             "enum": [
+              "copilot",
               "queue",
               "portfolio",
               "recommendation",
@@ -6521,6 +6600,18 @@
               }
             ],
             "title": "Grounding Check Id"
+          },
+          "cards": {
+            "items": {
+              "$ref": "#/components/schemas/AttentionCard"
+            },
+            "type": "array",
+            "title": "Cards",
+            "default": []
+          },
+          "workflow": {
+            "$ref": "#/components/schemas/WorkflowState",
+            "default": {}
           }
         },
         "type": "object",
@@ -6704,6 +6795,34 @@
           "suitability_status"
         ],
         "title": "VersionOut"
+      },
+      "WorkflowState": {
+        "properties": {
+          "analysis_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisRunRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "focused_client": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focused Client"
+          }
+        },
+        "type": "object",
+        "title": "WorkflowState",
+        "description": "What the Copilot works on, as the prompt and the turn show it: the current Analysis Run (the latest completed\none, whose Queue the screens serve) and the Focused Client's id."
       }
     }
   }

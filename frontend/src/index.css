@@ -480,6 +480,11 @@
     color: var(--color-ai);
     background: linear-gradient(to bottom, #f2fffc, rgb(208 240 235));
   }
+  /* A Suggested Function pill: a request to do something, told apart from a Suggested Question. */
+  .chip-function {
+    color: var(--color-info);
+    background: linear-gradient(to bottom, #f3f6ff, rgb(214 224 250));
+  }
   .chip-report[aria-expanded="true"],
   .chip-engine[aria-expanded="true"] {
     background: linear-gradient(to bottom, #2b3550, var(--color-ink));
@@ -529,8 +534,8 @@
       inset 0 1px 0 #fff;
   }
 
-  /* Assistant: a non-modal column in the app shell, so it stays open across navigation. */
-  .assistant {
+  /* Copilot: a non-modal column in the app shell, so it stays open across navigation. */
+  .copilot {
     position: sticky;
     top: 0.75rem;
     align-self: flex-start;
@@ -542,47 +547,56 @@
     flex-direction: column;
     overflow: hidden;
   }
-  .assistant[hidden] {
+  .copilot[hidden] {
     display: none;
   }
+  /* The Copilot page: the same chat as the drawer, filling the main column. */
+  .copilot-page {
+    display: flex;
+    flex-direction: column;
+    height: calc(100vh - 6rem);
+    max-width: 56rem;
+    margin: 0 auto;
+    overflow: hidden;
+  }
   /* "Context changed" divider between turns asked on different screens. */
-  .assistant-divider {
+  .copilot-divider {
     display: flex;
     align-items: center;
     gap: 0.5rem;
     color: var(--color-ink-3);
     font-size: 0.8462rem;
   }
-  .assistant-divider::before,
-  .assistant-divider::after {
+  .copilot-divider::before,
+  .copilot-divider::after {
     content: "";
     flex: 1;
     border-top: 1px solid var(--color-line);
   }
-  .assistant-claims {
+  .copilot-claims {
     display: grid;
     gap: 0.35rem;
     border-left: 2px solid var(--color-line);
     padding-left: 0.6rem;
     font-size: 0.8461rem;
   }
-  .assistant-claim-ungrounded {
+  .copilot-claim-ungrounded {
     border-left: 2px solid var(--color-neg);
     margin-left: calc(-0.6rem - 2px);
     padding-left: 0.6rem;
   }
-  .assistant-md > * + * {
+  .copilot-md > * + * {
     margin-top: 0.5rem;
   }
-  .assistant-md ul {
+  .copilot-md ul {
     list-style: disc;
     padding-left: 1.25rem;
   }
-  .assistant-md ol {
+  .copilot-md ol {
     list-style: decimal;
     padding-left: 1.25rem;
   }
-  .assistant-md code {
+  .copilot-md code {
     font-family: var(--font-mono, ui-monospace, monospace);
   }
 

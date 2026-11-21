@@ -28,7 +28,16 @@ if TYPE_CHECKING:
     from app.routers.portfolios import PortfolioDetail
 
 ScreenKind = Literal[
-    "queue", "portfolio", "recommendation", "approvals", "audit", "exchanges", "governance", "config", "health"
+    "copilot",
+    "queue",
+    "portfolio",
+    "recommendation",
+    "approvals",
+    "audit",
+    "exchanges",
+    "governance",
+    "config",
+    "health",
 ]
 
 
@@ -145,6 +154,29 @@ def _queue_row_figures(row: dict) -> dict[str, float]:
         for key in ("raw", "weight", "points"):
             figures[f"{base}.{c['name']}.{key}"] = c[key]
     return figures | grounding.drift_figures(f"{base}.drift", row["asset_class_drift"])
+
+
+def attention(run_id: int, as_of: str | None, total: int, top: list["QueueRow"]) -> ScreenContext:
+    """What "Who needs attention now" tells the model: the Queue's top rows without Client names, each with its priority
+    narrative's grounded summary, and their figures named `attention.queue.<Portfolio>...`."""
+    rows = [
+        {**_queue_row(rank, r), "priority_narrative": r.narrative.summary if r.narrative else None}
+        for rank, r in enumerate(top, start=1)
+    ]
+    figures: dict[str, float] = {"queue.total_rows": float(total), "queue.shown_rows": float(len(rows))}
+    for row in rows:
+        figures |= _queue_row_figures(row)
+    figures = _prefixed(figures, "attention.")
+    context = {
+        "function": "who_needs_attention",
+        "run_id": run_id,
+        "as_of": as_of,
+        "total_rows": total,
+        "rows": rows,
+        "note": "The Advisor sees these rows as a card with a link to the full Queue.",
+        "figures": figures,
+    }
+    return ScreenContext(label="Who needs attention now", portfolio_id=None, text=serialise(context), figures=figures)
 
 
 # --- Portfolio --------------------------------------------------------------------------------------------------------
@@ -677,9 +709,26 @@ def _note_only(screen: ScreenIdentity, note: str) -> ScreenContext:
     return ScreenContext(label=label(screen), portfolio_id=None, text=serialise(context), figures={})
 
 
+# --- Copilot page ---------------------------------------------------------------------------------------------------
+
+COPILOT_SUGGESTED = (
+    "Who should I call today?",
+    "What does an Analysis Run compute for each Portfolio?",
+    "What orders the Queue?",
+)
+
+
+def _copilot(screen: ScreenIdentity) -> ScreenContext | None:
+    """The chat-only Copilot page shows no screen data: the Copilot works from its tools and lookups."""
+    if screen.entity_ids or screen.selected_item is not None:
+        return None
+    return _note_only(screen, "The Copilot page shows no screen data. Use your tools and lookups for any figures.")
+
+
 # --- screen identity --------------------------------------------------------------------------------------------------
 
 SUGGESTED_QUESTIONS: dict[ScreenKind, tuple[str, str, str]] = {
+    "copilot": COPILOT_SUGGESTED,
     "queue": QUEUE_SUGGESTED,
     "portfolio": PORTFOLIO_SUGGESTED,
     "recommendation": RECOMMENDATION_SUGGESTED,
@@ -714,7 +763,7 @@ def label(screen: ScreenIdentity) -> str:
         return f"Audit, Event {item}" if item else "Audit"
     if screen.kind == "exchanges":
         return f"LLM Exchange {item}" if item else "LLM Exchanges"
-    if screen.kind in ("governance", "config", "health"):
+    if screen.kind in ("copilot", "governance", "config", "health"):
         return screen.kind.capitalize()
     return f"Portfolio {ids.get('portfolio_id')}"
 
@@ -743,3 +792,5 @@ def build(
             return _governance(db, user, screen, settings, figure_prefix=prefix)
         case "config" | "health":
             return _platform_only(user, screen)
+        case "copilot":
+            return _copilot(screen)

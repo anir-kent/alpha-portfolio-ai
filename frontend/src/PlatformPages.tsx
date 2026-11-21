@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { api } from "./api/client";
-import { usePublishScreen } from "./assistantScreen";
+import { usePublishScreen } from "./copilotScreen";
 import { Empty, ErrorLine, PageHeader, Panel, Pill, pct } from "./ui";
 
 /** Read-only views of the configuration surface and system health. Changes go through `PATCH /api/config` (Platform

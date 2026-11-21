@@ -28,7 +28,7 @@ The rules every component follows. Each subsection states the rule, where it is 
 | `research_tilt` | `v1` | `research_tilt@v1` |
 | `recommendation_narrative` | `v1` | `recommendation_narrative@v1` |
 | `priority_narrative` | `v1` | `priority_narrative@v1` |
-| `assistant_answer` | `v5` | `assistant_answer@v5` |
+| `assistant_answer` | `v6` | `assistant_answer@v6` |
 
 <!-- END GENERATED: prompt-versions -->
 
@@ -79,6 +79,7 @@ The rules every component follows. Each subsection states the rule, where it is 
 | `compliance:decide` |  |  |  |  | ✓ |  |  |  |
 | `config:read` |  |  | ✓ |  | ✓ |  | ✓ | ✓ |
 | `config:write` |  |  |  |  |  |  |  | ✓ |
+| `copilot:act` |  | ✓ |  |  |  |  |  |  |
 | `governance:read` |  |  |  |  |  |  | ✓ | ✓ |
 | `governance:run` |  |  |  |  |  |  | ✓ | ✓ |
 | `grounding:read` | ✓ | ✓ | ✓ |  | ✓ |  | ✓ |  |

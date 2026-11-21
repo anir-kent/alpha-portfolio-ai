@@ -1,4 +1,4 @@
-"""Assistant API (sme-assistant spec, API contract). Every endpoint requires `assistant:use`."""
+"""Copilot API (sme-assistant spec, API contract; advisor-copilot spec: API). Every endpoint requires `assistant:use`."""
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field
@@ -12,7 +12,7 @@ from app.exchanges import ModelLlm
 from app.market_data import MarketData
 from app.screen_context import ScreenIdentity, ScreenKind
 
-router = APIRouter(prefix="/api/assistant", tags=["assistant"])
+router = APIRouter(prefix="/api/copilot", tags=["copilot"])
 
 
 def _session(db: Session, request: Request) -> SessionRow:
@@ -41,7 +41,7 @@ class QuestionIn(BaseModel):
             "description": "A per-Conversation or per-user-per-hour limit is hit. Retry-After is set for the hourly one",
         },
     },
-    operation_id="askAssistant",
+    operation_id="askCopilot",
 )
 def ask(
     body: QuestionIn,
@@ -65,7 +65,7 @@ def ask(
     "/conversation",
     response_model=Conversation,
     responses={204: {"description": "No Question asked yet in this login session"}},
-    operation_id="getAssistantConversation",
+    operation_id="getCopilotConversation",
 )
 def conversation(request: Request, _: User = Depends(require("assistant:use")), db: Session = Depends(get_db)):
     """The current login session's Conversation, turns in order, for rendering after a reload."""

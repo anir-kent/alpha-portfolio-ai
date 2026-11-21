@@ -7,6 +7,8 @@ export interface NavItem {
 }
 
 export const NAV: NavItem[] = [
+  // An Advisor's first screen, so it is where they land; other roles hold no `copilot:act` and keep their landing.
+  { to: "/copilot", label: "Copilot", requires: "copilot:act" },
   { to: "/queue", label: "Queue", requires: "queue:read" },
   { to: "/approvals", label: "Approvals", requires: "approvals:read" },
   { to: "/research", label: "Research", requires: "report:read" },

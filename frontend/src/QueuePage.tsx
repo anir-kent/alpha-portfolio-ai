@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "./api/client";
-import { AskButton, usePublishScreen } from "./assistantScreen";
+import { AskButton, usePublishScreen } from "./copilotScreen";
 import { RunAnalysisModal, useRunProgress, type RunSnapshot } from "./RunAnalysisModal";
 import {
   Citations,
@@ -29,7 +29,7 @@ const LABELS = ["High", "Medium", "Low"] as const;
 type Item = NonNullable<ReturnType<typeof useQueue>["data"]>["items"][number];
 
 /** Four mini-bars, each scaled to its own weight (drift 40 / risk 30 / opportunity 20 / urgency 10). */
-function ScoreBreakdown({ components }: { components: Item["components"] }) {
+export function ScoreBreakdown({ components }: { components: Item["components"] }) {
   return (
     <div
       className="grid w-52 grid-cols-4 gap-1.5"
@@ -183,7 +183,7 @@ export function QueuePage() {
   const onRunClick = () => (running ? setModalOpen(true) : run.mutate()); // while a run is in flight, open it
   const set = (patch: Partial<QueueParams>) => setFilters((f) => ({ ...f, ...patch }));
   const items = queue.data?.items ?? [];
-  // The selected row points the Assistant at one Portfolio; the server builds the Queue with the same filters and sort.
+  // The selected row points the Copilot at one Portfolio; the server builds the Queue with the same filters and sort.
   const [selected, setSelected] = useState<string | null>(null);
   const selectedRow = items.some((r) => r.portfolio_id === selected) ? selected : null;
   usePublishScreen(
@@ -339,7 +339,7 @@ export function QueuePage() {
             <thead>
               <tr>
                 <th>
-                  <span className="sr-only">Ask the Assistant</span>
+                  <span className="sr-only">Ask the Copilot</span>
                 </th>
                 <th>Client</th>
                 <th>Risk Profile</th>
@@ -372,11 +372,7 @@ export function QueuePage() {
                     <td className="capitalize">{r.risk_profile}</td>
                     <td className="num">
                       <div className="flex flex-col items-end gap-0.5">
-                        <ScoreDial
-                          value={r.score}
-                          tone={r.label === "High" ? "neg" : r.label === "Medium" ? "warn" : "pos"}
-                          label="Priority score"
-                        />
+                        <ScoreDial value={r.score} tone={LABEL_TONE[r.label]} label="Priority score" />
                         <Pill tone={LABEL_TONE[r.label]}>{r.label}</Pill>
                       </div>
                     </td>

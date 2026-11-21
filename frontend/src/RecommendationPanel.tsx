@@ -3,7 +3,7 @@ import { useId, useState } from "react";
 import { api } from "./api/client";
 import type { components } from "./api/schema";
 import { ExchangeDrawer } from "./ExchangeDrawer";
-import { AskButton, usePublishScreen } from "./assistantScreen";
+import { AskButton, usePublishScreen } from "./copilotScreen";
 import { Citations, DeltaBar, Drawer, Empty, Icon, Pill, RULE_TONE, minuteUtc, money, pp, type Tone } from "./ui";
 
 type Detail = components["schemas"]["PortfolioDetail"];
@@ -31,7 +31,7 @@ const STATUS_TONE: Record<Rec["status"], Tone> = {
   superseded: "mute",
 };
 
-/** The Trade Lines. Selecting one (numbered from 1, as the Assistant names them) points the Assistant at that line. */
+/** The Trade Lines. Selecting one (numbered from 1, as the Copilot names them) points the Copilot at that line. */
 function Lines({
   rec,
   selected,
@@ -46,7 +46,7 @@ function Lines({
       <thead>
         <tr>
           <th>
-            <span className="sr-only">Ask the Assistant</span>
+            <span className="sr-only">Ask the Copilot</span>
           </th>
           <th>Side</th>
           <th>Instrument</th>

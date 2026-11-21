@@ -184,6 +184,14 @@ _Avoid_: Selected client, current client, active account
 A next step the Copilot offers the Advisor alongside an Answer. Picking one is a shortcut for asking for it; the Copilot then decides what to run.
 _Avoid_: Button, action, shortcut
 
+**Result Card**:
+The structured view of one Copilot Function's result shown beside the Answer, holding the engine's figures exactly as the screen it links to shows them.
+_Avoid_: Widget, tile
+
+**Workflow State**:
+What the Copilot works on within a Conversation: the current Analysis Run and the Focused Client. The Copilot reads it with every Question.
+_Avoid_: Session state, context
+
 **Out-of-Scope Refusal**:
 The fixed Answer given to a Question outside the platform's domain, such as general investment advice, market predictions or Clients the user cannot see.
 _Avoid_: Rejection, block

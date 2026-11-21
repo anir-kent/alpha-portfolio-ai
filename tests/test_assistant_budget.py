@@ -31,7 +31,7 @@ def test_a_trajectory_that_keeps_calling_tools_fails_at_the_default_limit_with_e
     assert event["reason"] == "budget_exhausted"
     ids = [e["exchange_id"] for e in event["exchanges"]]
     assert len(ids) == 12 and ids == sorted(ids) and ids[-1] == turn["exchange_id"]
-    (reloaded,) = advisor.get("/api/assistant/conversation").json()["turns"]
+    (reloaded,) = advisor.get("/api/copilot/conversation").json()["turns"]
     assert (
         reloaded["outcome"] == "failed"
         and reloaded["message"] == BUDGET_MESSAGE

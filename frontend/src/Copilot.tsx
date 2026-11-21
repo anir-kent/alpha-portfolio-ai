@@ -4,19 +4,22 @@ import Markdown from "react-markdown";
 import { Link } from "react-router-dom";
 import { api } from "./api/client";
 import type { components } from "./api/schema";
-import { usePublishedScreens, type Published, type Screen } from "./assistantScreen";
-import { CitationChip, Icon, Pill } from "./ui";
+import { usePublishScreen, usePublishedScreens, type Published, type Screen } from "./copilotScreen";
+import { ScoreBreakdown } from "./QueuePage";
+import { CitationChip, Icon, LABEL_TONE, Pill, ScoreDial } from "./ui";
 
 type Turn = components["schemas"]["Turn"];
 type Conversation = components["schemas"]["Conversation"];
 type ClaimResult = components["schemas"]["ClaimResult"];
+type Answer = components["schemas"]["Answer"];
+type ResultCard = components["schemas"]["AttentionCard"];
 
 /** Cached under this key, so logout (which drops every query but "me") clears the Conversation from the page too. */
-const CONVERSATION_KEY = ["assistant-conversation"];
-const FAILED_MESSAGE = "The Assistant couldn't answer, try again.";
+const CONVERSATION_KEY = ["copilot-conversation"];
+const FAILED_MESSAGE = "The Copilot couldn't answer, try again.";
 /** A usage limit the server applied (429). Cached so logout clears it with the Conversation; a new login starts a new
  * Conversation, and with it a fresh per-Conversation count. */
-const LIMIT_KEY = ["assistant-limit"];
+const LIMIT_KEY = ["copilot-limit"];
 
 type Limit = { message: string; until: number | null }; // until: epoch ms from Retry-After; null lasts the login
 
@@ -84,7 +87,7 @@ function useCurrentScreen(): {
 /** Model-written Markdown. Raw HTML in it is dropped, never rendered. */
 function AnswerMarkdown({ text }: { text: string }) {
   return (
-    <div className="assistant-md">
+    <div className="copilot-md">
       <Markdown skipHtml>{text}</Markdown>
     </div>
   );
@@ -92,6 +95,7 @@ function AnswerMarkdown({ text }: { text: string }) {
 
 /** The route of the screen each kind of Screen Context is built from, so an engine figure chip can go back to it. */
 const SCREEN_ROUTES: Record<Screen["kind"], (ids: Screen["entity_ids"]) => string> = {
+  copilot: () => "/queue", // the Copilot page shows no figures of its own: its tools' figures name their screens
   queue: () => "/queue",
   portfolio: (ids) => `/portfolios/${encodeURIComponent(ids.portfolio_id ?? "")}`,
   // The Recommendation is shown on its Portfolio's screen.
@@ -106,6 +110,7 @@ const SCREEN_ROUTES: Record<Screen["kind"], (ids: Screen["entity_ids"]) => strin
 
 /** The screens whose figures are named after them, wherever the Question was asked. */
 const FIGURE_ROUTES: [prefix: string, route: string][] = [
+  ["attention.", "/queue"],
   ["queue.", "/queue"],
   ["approvals.", "/approvals"],
   ["audit.", "/audit"],
@@ -126,7 +131,7 @@ function figureRoute(figure: string, screen: Screen): string {
  * it came from. A Claim that failed grounding stays in the Answer, marked in place with its reasons. */
 function ClaimView({ claim, screen }: { claim: ClaimResult; screen: Screen }) {
   return (
-    <li className={claim.grounded ? "" : "assistant-claim-ungrounded"}>
+    <li className={claim.grounded ? "" : "copilot-claim-ungrounded"}>
       <span className="text-ink">{claim.text}</span>{" "}
       {!claim.grounded && (
         <Pill tone="neg">
@@ -168,7 +173,7 @@ function ClaimView({ claim, screen }: { claim: ClaimResult; screen: Screen }) {
 /** Marks where the Conversation moved to another screen; each earlier turn stays tied to its own context. */
 function ContextDivider({ turn }: { turn: Turn }) {
   return (
-    <li className="assistant-divider" role="separator" aria-label={`Context changed to ${turnLabel(turn)}`}>
+    <li className="copilot-divider" role="separator" aria-label={`Context changed to ${turnLabel(turn)}`}>
       <span>Context changed · {turnLabel(turn)}</span>
     </li>
   );
@@ -185,9 +190,9 @@ function SuggestedQuestions({
   busy: boolean;
 }) {
   const suggested = useQuery({
-    queryKey: ["assistant-suggested-questions", kind],
+    queryKey: ["copilot-suggested-questions", kind],
     queryFn: async () => {
-      const { data, error } = await api.GET("/api/assistant/suggested-questions", { params: { query: { kind } } });
+      const { data, error } = await api.GET("/api/copilot/suggested-questions", { params: { query: { kind } } });
       if (error || !data) throw new Error("Suggested Questions couldn't be loaded.");
       return data.questions;
     },
@@ -219,6 +224,82 @@ function FailedCallout({ message, onRetry, busy }: { message: string; onRetry: (
   );
 }
 
+/** "Who needs attention now": the top of the current Analysis Run's Queue, as the Queue shows it. */
+function AttentionCardView({ card }: { card: ResultCard }) {
+  return (
+    <section className="rounded-lg border border-line p-3" aria-label="Who needs attention now">
+      <h3 className="font-semibold text-ink">Who needs attention now</h3>
+      <p className="text-ink-3">
+        Top {card.rows.length} of {card.total_clients} · Analysis Run {card.run_id}
+        {card.as_of && (
+          <>
+            {" "}
+            · as of <span className="mono">{card.as_of}</span>
+          </>
+        )}
+      </p>
+      <ol className="mt-2 space-y-3">
+        {card.rows.map((r, i) => (
+          <li key={r.portfolio_id} className="flex items-start gap-3">
+            <ScoreDial value={r.score} size={54} tone={LABEL_TONE[r.label]} label="Priority score" />
+            <div className="min-w-0 flex-1 space-y-1">
+              <p>
+                <span className="mono text-ink-3">{i + 1}.</span>{" "}
+                <Link className="font-semibold text-brand hover:underline" to={`/portfolios/${r.portfolio_id}`}>
+                  {r.client_name ?? r.client_id}
+                </Link>{" "}
+                <Pill tone={LABEL_TONE[r.label]}>{r.label}</Pill>
+              </p>
+              <ScoreBreakdown components={r.components} />
+              {r.narrative?.status === "complete" && r.narrative.summary && (
+                <p className="text-ink-2">
+                  <Pill tone="ai">
+                    <Icon name="spark" size={10} />
+                    AI
+                  </Pill>{" "}
+                  {r.narrative.summary}
+                </p>
+              )}
+            </div>
+          </li>
+        ))}
+      </ol>
+      <Link className="btn btn-sm mt-3" to={card.link}>
+        Open full Queue
+      </Link>
+    </section>
+  );
+}
+
+/** The pills that end a turn: Suggested Questions (asking) and Suggested Functions (doing), each marked by kind.
+ * Clicking either sends its text as the Advisor's next message; the Copilot decides what to do with it. */
+function NextSteps({ answer, onSend, busy }: { answer: Answer; onSend: (text: string) => void; busy: boolean }) {
+  const pills = [
+    ...answer.follow_up_questions.map((text) => ({ text, kind: "Ask" as const })),
+    ...(answer.suggested_functions ?? []).map((text) => ({ text, kind: "Do" as const })),
+  ];
+  if (pills.length === 0) return null;
+  return (
+    <ul className="flex flex-wrap gap-1" aria-label="Suggested next steps">
+      {pills.map((pill) => (
+        <li key={pill.kind + pill.text}>
+          <button
+            type="button"
+            className={pill.kind === "Do" ? "chip chip-function" : "chip chip-engine"}
+            onClick={() => onSend(pill.text)}
+            disabled={busy}
+            title={pill.kind === "Do" ? "Suggested Function: ask the Copilot to do this" : "Suggested Question"}
+          >
+            <Icon name={pill.kind === "Do" ? "chevron" : "spark"} size={11} />
+            <span className="sr-only">{pill.kind === "Do" ? "Suggested Function:" : "Suggested Question:"}</span>
+            {pill.text}
+          </button>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 function TurnView({
   turn,
   onFollowUp,
@@ -233,27 +314,20 @@ function TurnView({
   return (
     <li className="space-y-1.5">
       <p className="ml-auto w-fit max-w-[90%] rounded-2xl bg-brand/10 px-3 py-1.5">{turn.question}</p>
+      {(turn.cards ?? []).map((card, n) => (
+        <AttentionCardView key={n} card={card} />
+      ))}
       {turn.outcome === "answered" && turn.answer && (
         <div className="space-y-1.5">
           <AnswerMarkdown text={turn.answer.markdown} />
           {turn.answer.claims.length > 0 && (
-            <ul className="assistant-claims" aria-label="Claims">
+            <ul className="copilot-claims" aria-label="Claims">
               {turn.answer.claims.map((c) => (
                 <ClaimView key={c.index} claim={c} screen={turn.screen} />
               ))}
             </ul>
           )}
-          {turn.answer.follow_up_questions.length > 0 && (
-            <ul className="flex flex-wrap gap-1" aria-label="Follow-up questions">
-              {turn.answer.follow_up_questions.map((q) => (
-                <li key={q}>
-                  <button type="button" className="chip chip-engine" onClick={() => onFollowUp(q)} disabled={busy}>
-                    {q}
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+          <NextSteps answer={turn.answer} onSend={onFollowUp} busy={busy} />
         </div>
       )}
       {turn.outcome === "refused" && turn.answer && <p className="callout callout-warn">{turn.answer.markdown}</p>}
@@ -296,8 +370,9 @@ function TurnView({
   );
 }
 
-/** The Assistant: a collapsible, non-modal panel in the app shell that stays open across navigation. Read-only. */
-export function AssistantDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+/** The Conversation, its next steps and the Question box: the same on the Copilot page and in the drawer, which share
+ * one Conversation per login. */
+function CopilotChat() {
   const { current, offered, choose } = useCurrentScreen();
   const [question, setQuestion] = useState("");
   const qc = useQueryClient();
@@ -305,17 +380,17 @@ export function AssistantDrawer({ open, onClose }: { open: boolean; onClose: () 
   const conversation = useQuery({
     queryKey: CONVERSATION_KEY,
     queryFn: async (): Promise<Conversation | null> => {
-      const { data, error } = await api.GET("/api/assistant/conversation");
+      const { data, error } = await api.GET("/api/copilot/conversation");
       if (error) throw new Error("The Conversation couldn't be loaded.");
       return data ?? null;
     },
-    staleTime: Infinity, // only this drawer adds turns, and it writes them into the cache itself
+    staleTime: Infinity, // only the Copilot adds turns, and it writes them into the cache itself
   });
   const turns = conversation.data?.turns ?? [];
   const limit = useLimit();
   const ask = useMutation({
     mutationFn: async ({ question, screen }: { question: string; screen: Screen }) => {
-      const { data, error, response } = await api.POST("/api/assistant/questions", { body: { question, screen } });
+      const { data, error, response } = await api.POST("/api/copilot/questions", { body: { question, screen } });
       if (response.status === 400 || response.status === 429) {
         const message =
           (error && "detail" in error && typeof error.detail === "string" && error.detail) || FAILED_MESSAGE;
@@ -338,12 +413,6 @@ export function AssistantDrawer({ open, onClose }: { open: boolean; onClose: () 
   });
   // Nothing can be asked while a request is in flight or a limit applies.
   const blocked = ask.isPending || limit !== null;
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
   const send = () => {
     const q = question.trim();
     if (!q || !current || blocked) return;
@@ -359,19 +428,7 @@ export function AssistantDrawer({ open, onClose }: { open: boolean; onClose: () 
     if (!blocked) ask.mutate({ question: turn.question, screen: turn.screen });
   };
   return (
-    <aside id="assistant-drawer" className="assistant panel" aria-label="Assistant" hidden={!open}>
-      <div className="panel-head !px-4 !py-2.5">
-        <Icon name="spark" />
-        <div className="min-w-0">
-          <h2 className="!text-[1.0769rem]">Assistant</h2>
-          <p className="truncate text-ink-3" aria-live="polite">
-            {current ? current.label : "No context on this screen"}
-          </p>
-        </div>
-        <button type="button" className="btn btn-ghost btn-sm ml-auto" onClick={onClose} aria-label="Close Assistant">
-          <Icon name="close" />
-        </button>
-      </div>
+    <>
       {offered.length > 1 && (
         <div className="seg mx-4 mt-2.5 w-fit" role="group" aria-label="Ask about">
           {offered.map((p) => (
@@ -390,7 +447,7 @@ export function AssistantDrawer({ open, onClose }: { open: boolean; onClose: () 
         {conversation.isError && <p className="callout callout-neg mb-3">{conversation.error.message}</p>}
         {turns.length === 0 && !ask.isPending && !conversation.isPending && (
           <p className="text-ink-3">
-            Ask about the data on this screen. The Assistant explains engine figures; it gives no investment advice and
+            Ask about the data on this screen. The Copilot explains engine figures; it gives no investment advice and
             changes nothing.
           </p>
         )}
@@ -455,6 +512,51 @@ export function AssistantDrawer({ open, onClose }: { open: boolean; onClose: () 
           Send
         </button>
       </form>
+    </>
+  );
+}
+
+/** The Copilot drawer: a collapsible, non-modal panel in the app shell that stays open across navigation. */
+export function CopilotDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const offered = usePublishedScreens();
+  const label = offered[0]?.label;
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [open, onClose]);
+  return (
+    <aside id="copilot-drawer" className="copilot panel" aria-label="Copilot" hidden={!open}>
+      <div className="panel-head !px-4 !py-2.5">
+        <Icon name="spark" />
+        <div className="min-w-0">
+          <h2 className="!text-[1.0769rem]">Copilot</h2>
+          <p className="truncate text-ink-3" aria-live="polite">
+            {label ?? "No context on this screen"}
+          </p>
+        </div>
+        <button type="button" className="btn btn-ghost btn-sm ml-auto" onClick={onClose} aria-label="Close Copilot">
+          <Icon name="close" />
+        </button>
+      </div>
+      <CopilotChat />
     </aside>
+  );
+}
+
+const COPILOT_SCREEN: Screen = { kind: "copilot", entity_ids: {}, selected_item: null };
+
+/** The Advisor's landing screen: chat only, continuing the same Conversation as the drawer on every other screen. */
+export function CopilotPage() {
+  usePublishScreen(COPILOT_SCREEN, "Copilot");
+  return (
+    <section className="copilot-page panel" aria-label="Copilot">
+      <div className="panel-head !px-4 !py-2.5">
+        <Icon name="spark" />
+        <h1 className="!text-[1.0769rem]">Copilot</h1>
+      </div>
+      <CopilotChat />
+    </section>
   );
 }

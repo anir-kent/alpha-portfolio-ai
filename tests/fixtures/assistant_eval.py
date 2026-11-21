@@ -40,7 +40,7 @@ from tests.fixtures.demo import demo_settings, lift_question_limits, login, seed
 from tests.scripted import ScriptedModel, ScriptedRequest, call
 
 ROOT = Path(__file__).resolve().parents[2]
-ASK = "/api/assistant/questions"
+ASK = "/api/copilot/questions"
 PASSAGE_END = "<<<END_REPORT_PASSAGE>>>"
 NOT_PERMITTED = "not found or not permitted for your role"
 Lookup = tuple[str, dict[str, str]]  # a tool name and its arguments

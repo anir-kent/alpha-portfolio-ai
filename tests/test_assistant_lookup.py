@@ -44,7 +44,7 @@ def test_cross_screen_lookup_grounds_figures_and_preserves_the_trajectory(app, l
     assert trajectory["input_tokens"] > 0 and trajectory["output_tokens"] > 0
     result = str(script.requests[1].tool_returns["look_up_portfolio"])
     assert isinstance(result, str) and '"portfolio_id":"C001"' in result
-    assert advisor.get("/api/assistant/conversation").json()["turns"][0]["trajectory"] == trajectory
+    assert advisor.get("/api/copilot/conversation").json()["turns"][0]["trajectory"] == trajectory
     event = events(app, "assistant.answered")[-1]
     assert len(event["exchanges"]) == 3
     assert event["exchanges"][-1]["exchange_id"] == turn["exchange_id"]
@@ -99,7 +99,7 @@ def test_one_request_answer_has_a_summary_and_suggested_questions_drop_tool_hist
     )
     advisor = login("advisor")
     ask(advisor, "Look it up", QUEUE)
-    question = advisor.get("/api/assistant/suggested-questions", params={"kind": "queue"}).json()["questions"][0]
+    question = advisor.get("/api/copilot/suggested-questions", params={"kind": "queue"}).json()["questions"][0]
     turn = ask(advisor, question, QUEUE).json()
     assert turn["outcome"] == "answered"
     assert turn["trajectory"]["requests_used"] == 1

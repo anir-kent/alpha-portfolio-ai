@@ -384,6 +384,8 @@ class AssistantTurnRow(Base):
     exchange_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     trajectory_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(String, nullable=True)  # a failed turn's reason, else None
+    cards_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # the turn's result cards, in order
+    workflow_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # the workflow state as the turn ended
 
 
 def make_session_factory(url: str) -> sessionmaker:
@@ -421,10 +423,15 @@ def _add_run_outcome_columns(engine) -> None:
 
 
 def _add_turn_columns(engine: Engine) -> None:
-    """Add failure reasons and Trajectory summaries idempotently; older turns keep their safe defaults."""
+    """Add failure reasons, Trajectory summaries and result cards and workflow state idempotently; older turns keep their safe defaults."""
     with engine.begin() as conn:
         existing = {c["name"] for c in inspect(conn).get_columns("assistant_turns")}
-        for name, kind in (("failure_reason", "VARCHAR"), ("trajectory_json", "TEXT")):
+        for name, kind in (
+            ("failure_reason", "VARCHAR"),
+            ("trajectory_json", "TEXT"),
+            ("cards_json", "TEXT"),
+            ("workflow_json", "TEXT"),
+        ):
             if name not in existing:
                 conn.execute(text(f"ALTER TABLE assistant_turns ADD COLUMN {name} {kind}"))
 

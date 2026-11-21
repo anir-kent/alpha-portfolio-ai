@@ -240,7 +240,7 @@ sequenceDiagram
   participant AU as Audit chain
 
   U->>SPA: ask a Question on the current screen
-  SPA->>AS: POST /api/assistant/questions: Question + screen identity (assistant:use)
+  SPA->>AS: POST /api/copilot/questions: Question + screen identity (assistant:use)
   AS->>AS: usage limits: 400 or 429 stores nothing, calls nothing
   AS->>SC: build(screen identity, user)
   SC-->>AS: Screen Context (text, figures, hash), or none

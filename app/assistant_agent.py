@@ -24,16 +24,19 @@ from langchain_core.tools import BaseTool
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.runtime import Runtime
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import screen_context
-from app.db import LlmExchangeRow, User
+from app.copilot_cards import ResultCard, attention_card
+from app.db import AnalysisRunRow, LlmExchangeRow, User
 from app.grounding import ClaimResult
 from app.llm import LlmError, LlmRequest, parse_json_reply
 from app.llm_graph import system_prompt
 from app.market_data import MarketData
-from app.routers.analysis import QueueFilters
-from app.screen_context import AuditFilters, ScreenContext, ScreenIdentity, ScreenKind
+from app.rbac import PERMISSIONS
+from app.routers.analysis import QueueFilters, queue_view
+from app.screen_context import AuditFilters, ScreenContext, ScreenIdentity, ScreenKind, serialise
 from app.settings import Settings
 
 # Checks one candidate reply against the guardrails: raises PiiExposed, else returns its ungrounded Claims.
@@ -67,6 +70,25 @@ class Trajectory(BaseModel):
         return any(step.kind == "tool_call" for step in self.steps)
 
 
+class AnalysisRunRef(TypedDict):
+    id: int
+    status: str  # the run's outcome: completed | completed_with_warnings
+
+
+class WorkflowState(BaseModel):
+    """What the Copilot works on, as the prompt and the turn show it: the current Analysis Run (the latest completed
+    one, whose Queue the screens serve) and the Focused Client's id."""
+
+    analysis_run: AnalysisRunRef | None = None
+    focused_client: str | None = None
+
+
+def workflow_state(db: Session) -> WorkflowState:
+    """The workflow state a turn starts from."""
+    run = db.scalar(select(AnalysisRunRow).where(AnalysisRunRow.completed).order_by(AnalysisRunRow.id.desc()).limit(1))
+    return WorkflowState(analysis_run=AnalysisRunRef(id=run.id, status=run.outcome or "completed") if run else None)
+
+
 @dataclass
 class AssistantDeps:
     user: User
@@ -76,6 +98,8 @@ class AssistantDeps:
     figures: dict[str, float]
     exchanges: list[LlmExchangeRow]  # the turn's stored Exchanges, appended to by the capture callback
     steps: list[tuple[int, TrajectoryStep]] = field(default_factory=list)  # each after the model request it followed
+    cards: list[ResultCard] = field(default_factory=list)  # the result cards the turn's Copilot Functions produced
+    workflow: WorkflowState = field(default_factory=WorkflowState)  # at the start of the turn, then as it ended
 
     def add_step(self, step: TrajectoryStep) -> None:
         """`step` follows the latest model request in the summary."""
@@ -255,7 +279,44 @@ def list_approved_insights(runtime: ToolRuntime[AssistantContext], sector: str |
     return _result(deps, "list_approved_insights", arguments, context, summarise)
 
 
-ASSISTANT_TOOLS = (
+def _refusal(deps: AssistantDeps, name: str, arguments: dict[str, str], reason: str, message: str) -> str:
+    """A Copilot Function that cannot do its job says why, as its result: the model decides how to recover."""
+    _record(deps, name, arguments, f"refused: {reason}")
+    return serialise({"refusal": reason, "message": message})
+
+
+ATTENTION_MAX = 10
+
+
+@tool
+def who_needs_attention(runtime: ToolRuntime[AssistantContext], top: int = 5) -> str:
+    """Copilot Function "Who needs attention now": the top Clients on the current Analysis Run's Queue, by priority
+    score, each with its score, label, priority components and "why this Client, why now" priority narrative. The
+    Advisor is shown them as a card with an "Open full Queue" link, so explain what the card means rather than repeat
+    it. Use it when the Advisor asks whom to call, who needs them, or where to start the day. `top` is how many Clients
+    to show (1 to 10, default 5).
+    Needs a current Analysis Run: without one it refuses with `no_current_run`, so tell the Advisor and suggest Run
+    Analysis. Usually followed by looking at one of these Clients, e.g. their Portfolio's drift and Suitability.
+    Figures are named `attention.queue.<Portfolio>...`."""
+    deps = runtime.context.deps
+    top = min(max(top, 1), ATTENTION_MAX)
+    arguments = {"top": str(top)}
+    if "queue:read" not in PERMISSIONS[deps.user.role]:
+        _record(deps, "who_needs_attention", arguments, NOT_PERMITTED)
+        return NOT_PERMITTED
+    queue = queue_view(deps.db, deps.user, QueueFilters())
+    if queue.run_id is None:
+        message = "No Analysis Run has completed yet, so there is no Queue to rank Clients by."
+        return _refusal(deps, "who_needs_attention", arguments, "no_current_run", message)
+    card = attention_card(queue, top)
+    deps.cards.append(card)
+    context = screen_context.attention(card.run_id, card.as_of, card.total_clients, card.rows)
+    deps.figures.update(context.figures)
+    _record(deps, "who_needs_attention", arguments, f"attention: top {len(card.rows)} of {card.total_clients} Clients")
+    return context.text
+
+
+LOOKUP_TOOLS = (
     look_up_queue,
     look_up_portfolio,
     look_up_recommendation,
@@ -264,12 +325,20 @@ ASSISTANT_TOOLS = (
     look_up_governance,
     list_approved_insights,
 )
+COPILOT_FUNCTIONS = (who_needs_attention,)
+ASSISTANT_TOOLS = (*LOOKUP_TOOLS, *COPILOT_FUNCTIONS)
 TOOLS_BY_NAME = {lookup.name: lookup for lookup in ASSISTANT_TOOLS}
 
 
-class AnalysisRunRef(TypedDict):
-    id: int
-    status: str
+def has_copilot_functions(user: User) -> bool:
+    """Whether the user's role may have the Copilot run Copilot Functions (`copilot:act`, Advisors only)."""
+    return "copilot:act" in PERMISSIONS[user.role]
+
+
+def tools_for(user: User) -> tuple[BaseTool, ...]:
+    """The tools bound for the user's role: Copilot Functions for Advisors, the read-only lookups for everyone. A
+    security guardrail, not workflow logic: each tool still checks the user's permissions."""
+    return ASSISTANT_TOOLS if has_copilot_functions(user) else LOOKUP_TOOLS
 
 
 class CopilotState(MessagesState):
@@ -299,17 +368,18 @@ def copilot(state: CopilotState, runtime: Runtime[AssistantContext]) -> dict:
     """One model request: the model decides to call tools or to reply. A call to a tool the model was not given is
     answered here, with the error the model sees, so the reply's other calls still run through their nodes."""
     context = runtime.context
-    model = context.model.bind_tools(list(ASSISTANT_TOOLS))
+    tools = {bound.name: bound for bound in tools_for(context.deps.user)}
+    model = context.model.bind_tools(list(tools.values()))
     reply = model.invoke([SystemMessage(system_prompt(context.request)), *state["messages"]])
     unknown = [
         ToolMessage(
-            f"Error: {tool_call['name']} is not a valid tool, try one of [{', '.join(TOOLS_BY_NAME)}].",
+            f"Error: {tool_call['name']} is not a valid tool, try one of [{', '.join(tools)}].",
             name=tool_call["name"],
             tool_call_id=tool_call["id"],
             status="error",
         )
         for tool_call in reply.tool_calls
-        if tool_call["name"] not in TOOLS_BY_NAME
+        if tool_call["name"] not in tools
     ]
     return {"messages": [reply, *unknown], "request_count": state.get("request_count", 0) + 1}
 
@@ -347,8 +417,10 @@ def _tool_node(lookup: BaseTool) -> Callable[..., dict]:
             tool_call_id=call["id"],
             store=runtime.store,
         )
+        cards_before = len(runtime.context.deps.cards)
         result = lookup.invoke({**call, "args": {**call["args"], "runtime": tool_runtime}}, config)
-        return {"messages": [result]}
+        produced = [card.model_dump(mode="json") for card in runtime.context.deps.cards[cards_before:]]
+        return {"messages": [result], "result_cards": [*state.get("result_cards", []), *produced]}
 
     return run_lookup
 
@@ -450,8 +522,8 @@ def run_assistant(
     state = COPILOT.invoke(
         {
             "messages": [HumanMessage(request.user)],
-            "analysis_run": None,
-            "focused_client": None,
+            "analysis_run": deps.workflow.analysis_run,
+            "focused_client": deps.workflow.focused_client,
             "result_cards": [],
             "request_count": 0,
             "retried": False,
@@ -466,6 +538,7 @@ def run_assistant(
         },
         context=AssistantContext(model=model, deps=deps, request=request, review=review),
     )
+    deps.workflow = WorkflowState(analysis_run=state["analysis_run"], focused_client=state["focused_client"])
     if state["ending"] == "pii":
         raise PiiExposed
     if state["ending"] == "budget_exhausted":

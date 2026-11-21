@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "./api/client";
 import type { operations } from "./api/schema";
-import { AskButton, usePublishScreen } from "./assistantScreen";
+import { AskButton, usePublishScreen } from "./copilotScreen";
 import { Empty, ErrorLine, Icon, PageHeader, Panel, Pill } from "./ui";
 
 type EventType = NonNullable<operations["searchAuditEvents"]["parameters"]["query"]>["type"];
@@ -136,7 +136,7 @@ export function AuditPage() {
     },
   });
   const set = (k: keyof Filters) => (e: { target: { value: string } }) => setForm({ ...form, [k]: e.target.value });
-  // The Assistant sees the events this search selects (the server reruns it) and, when one is picked, that event.
+  // The Copilot sees the events this search selects (the server reruns it) and, when one is picked, that event.
   const [selected, setSelected] = useState<number | null>(null);
   const liveSelection = results.data?.items.some((e) => e.id === selected) ? selected : null;
   usePublishScreen(
@@ -220,7 +220,7 @@ export function AuditPage() {
             <thead>
               <tr>
                 <th>
-                  <span className="sr-only">Ask the Assistant</span>
+                  <span className="sr-only">Ask the Copilot</span>
                 </th>
                 <th className="num">#</th>
                 <th>Time (UTC)</th>
