@@ -18,6 +18,10 @@ _Avoid_: Account, book
 A quantity of one Instrument held in a Portfolio.
 _Avoid_: Position (except in "single-position limit")
 
+**Tax Lot**:
+One acquisition of an Instrument inside a Holding, with its date, quantity and cost per unit; a Holding is the sum of its Tax Lots.
+_Avoid_: Lot (on its own), tranche
+
 **Instrument**:
 A tradable item in the asset universe (equity, fund, ETF, bond, cash, structured product) with an asset class, and sector exposure where applicable.
 _Avoid_: Security, asset (ambiguous with Asset Class)
@@ -39,6 +43,10 @@ _Avoid_: Model portfolio, benchmark
 
 **Asset-Class Drift**:
 The absolute percentage-point deviation of an Asset Class's actual weight from its target weight.
+
+**Tilted Target**:
+The Target Allocation after the allowed Research Tilts are applied; the weights a Recommendation trades towards.
+_Avoid_: Tactical target, adjusted target
 
 **Tolerance Band**:
 The warn and breach thresholds for Asset-Class Drift, configurable per Risk Profile.
@@ -70,7 +78,15 @@ A Research Analyst's final approval or rejection of an Insight; an Insight not y
 _Avoid_: Insight Decision, validation
 
 **Research Tilt**:
-A bounded, configurable adjustment to target weights derived from an Insight and validated by the engine.
+A bounded adjustment to the weight of an Asset Class or sector, chosen by the Rebalancing Agent from approved Insights; the engine sizes it within configured bounds and validates it.
+
+**Rebalancing Agent**:
+The LLM agent that, for one Portfolio in an Analysis Run, chooses the Research Tilts and the trade options and submits its choices for the engine to validate.
+_Avoid_: Tilt agent, recommendation agent, robo-adviser
+
+**Rebalancing Plan**:
+A Rebalancing Agent's submitted choices for one Portfolio: a size per offered Insight and its trade options. It becomes a Recommendation only once the engine validates it.
+_Avoid_: Proposal, submission, draft
 
 **Chunk**:
 One retrievable piece of a Report produced by Docling's HybridChunker, with a stable uuid5 id, its page and its section headings. An Insight cites exactly one Chunk.
