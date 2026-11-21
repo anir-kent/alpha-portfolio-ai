@@ -12,7 +12,39 @@ type Turn = components["schemas"]["Turn"];
 type Conversation = components["schemas"]["Conversation"];
 type ClaimResult = components["schemas"]["ClaimResult"];
 type Answer = components["schemas"]["Answer"];
-type ResultCard = components["schemas"]["AttentionCard"];
+type AttentionCard = components["schemas"]["AttentionCard"];
+type ClientChoiceCard = components["schemas"]["ClientChoiceCard"];
+type FocusedClient = components["schemas"]["FocusedClient"];
+
+/** What a "Focus on" pill sends: a quick reply like any other, naming the Client by id so the match is exact. */
+function focusRequest(clientId: string, name: string | null | undefined): string {
+  return name ? `Focus on ${name} (${clientId})` : `Focus on ${clientId}`;
+}
+
+function FocusButton({
+  clientId,
+  name,
+  onSend,
+  busy,
+}: {
+  clientId: string;
+  name: string | null | undefined;
+  onSend: (text: string) => void;
+  busy: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      className="chip chip-function"
+      onClick={() => onSend(focusRequest(clientId, name))}
+      disabled={busy}
+      title="Suggested Function: make this Client the Focused Client"
+    >
+      <Icon name="chevron" size={11} />
+      Focus on {name ?? clientId}
+    </button>
+  );
+}
 
 /** Cached under this key, so logout (which drops every query but "me") clears the Conversation from the page too. */
 const CONVERSATION_KEY = ["copilot-conversation"];
@@ -225,7 +257,15 @@ function FailedCallout({ message, onRetry, busy }: { message: string; onRetry: (
 }
 
 /** "Who needs attention now": the top of the current Analysis Run's Queue, as the Queue shows it. */
-function AttentionCardView({ card }: { card: ResultCard }) {
+function AttentionCardView({
+  card,
+  onSend,
+  busy,
+}: {
+  card: AttentionCard;
+  onSend: (text: string) => void;
+  busy: boolean;
+}) {
   return (
     <section className="rounded-lg border border-line p-3" aria-label="Who needs attention now">
       <h3 className="font-semibold text-ink">Who needs attention now</h3>
@@ -248,7 +288,8 @@ function AttentionCardView({ card }: { card: ResultCard }) {
                 <Link className="font-semibold text-brand hover:underline" to={`/portfolios/${r.portfolio_id}`}>
                   {r.client_name ?? r.client_id}
                 </Link>{" "}
-                <Pill tone={LABEL_TONE[r.label]}>{r.label}</Pill>
+                <Pill tone={LABEL_TONE[r.label]}>{r.label}</Pill>{" "}
+                <FocusButton clientId={r.client_id} name={r.client_name} onSend={onSend} busy={busy} />
               </p>
               <ScoreBreakdown components={r.components} />
               {r.narrative?.status === "complete" && r.narrative.summary && (
@@ -268,6 +309,54 @@ function AttentionCardView({ card }: { card: ResultCard }) {
         Open full Queue
       </Link>
     </section>
+  );
+}
+
+/** The Clients a name matched: the Advisor picks one, which asks the Copilot to focus on it. */
+function ClientChoiceCardView({
+  card,
+  onSend,
+  busy,
+}: {
+  card: ClientChoiceCard;
+  onSend: (text: string) => void;
+  busy: boolean;
+}) {
+  return (
+    <section className="rounded-lg border border-line p-3" aria-label="Which Client?">
+      <h3 className="font-semibold text-ink">Which Client do you mean?</h3>
+      <ul className="mt-2 flex flex-wrap gap-1">
+        {card.candidates.map((c) => (
+          <li key={c.client_id}>
+            <FocusButton clientId={c.client_id} name={c.name} onSend={onSend} busy={busy} />{" "}
+            <span className="mono text-ink-3">
+              {c.client_id} · {c.risk_profile}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** The Focused Client the Copilot is working on, with a clear button that asks the Copilot to clear it. */
+function FocusChip({ client, onSend, busy }: { client: FocusedClient; onSend: (text: string) => void; busy: boolean }) {
+  return (
+    <div className="mx-4 mt-2.5 flex w-fit items-center gap-1" role="group" aria-label="Focused Client">
+      <Pill tone="info">
+        Focused on {client.name ?? client.client_id}
+        {client.name && <span className="mono text-ink-3"> {client.client_id}</span>}
+      </Pill>
+      <button
+        type="button"
+        className="btn btn-ghost btn-sm"
+        onClick={() => onSend("Clear the Focused Client")}
+        disabled={busy}
+        aria-label="Clear the Focused Client"
+      >
+        <Icon name="close" size={11} />
+      </button>
+    </div>
   );
 }
 
@@ -314,9 +403,13 @@ function TurnView({
   return (
     <li className="space-y-1.5">
       <p className="ml-auto w-fit max-w-[90%] rounded-2xl bg-brand/10 px-3 py-1.5">{turn.question}</p>
-      {(turn.cards ?? []).map((card, n) => (
-        <AttentionCardView key={n} card={card} />
-      ))}
+      {(turn.cards ?? []).map((card, n) =>
+        card.kind === "who_needs_attention" ? (
+          <AttentionCardView key={n} card={card} onSend={onFollowUp} busy={busy} />
+        ) : (
+          <ClientChoiceCardView key={n} card={card} onSend={onFollowUp} busy={busy} />
+        ),
+      )}
       {turn.outcome === "answered" && turn.answer && (
         <div className="space-y-1.5">
           <AnswerMarkdown text={turn.answer.markdown} />
@@ -387,6 +480,16 @@ function CopilotChat() {
     staleTime: Infinity, // only the Copilot adds turns, and it writes them into the cache itself
   });
   const turns = conversation.data?.turns ?? [];
+  const latestTurn = turns.at(-1);
+  // Arriving on a Portfolio screen makes its Client the Focused Client from the next turn on, so the chip shows it
+  // already (by id until that turn names it). Once a turn was asked there, the chip shows what that turn left.
+  const arrivedOn =
+    current?.screen.kind === "portfolio" && !(latestTurn && sameScreen(latestTurn.screen, current.screen))
+      ? current.screen.entity_ids.portfolio_id
+      : undefined;
+  const focused: FocusedClient | null = arrivedOn
+    ? { client_id: arrivedOn, name: null }
+    : (latestTurn?.focused_client ?? null);
   const limit = useLimit();
   const ask = useMutation({
     mutationFn: async ({ question, screen }: { question: string; screen: Screen }) => {
@@ -443,6 +546,7 @@ function CopilotChat() {
           ))}
         </div>
       )}
+      {focused && <FocusChip client={focused} onSend={askNow} busy={blocked || !current} />}
       <div className="flex-1 overflow-y-auto p-4">
         {conversation.isError && <p className="callout callout-neg mb-3">{conversation.error.message}</p>}
         {turns.length === 0 && !ask.isPending && !conversation.isPending && (

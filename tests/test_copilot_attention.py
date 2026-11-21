@@ -27,7 +27,7 @@ def test_an_advisors_model_requests_carry_the_copilot_function_tools_with_their_
     turn = ask(login("advisor"), "Who should I call today?", COPILOT).json()
     assert turn["outcome"] == "answered", turn
     tools = {tool.name: tool for tool in script.requests[0].tools}
-    assert set(tools) == LOOKUPS | {"who_needs_attention"}
+    assert set(tools) == LOOKUPS | {"who_needs_attention", "focus_client"}
     description = tools["who_needs_attention"].description
     assert "Needs a current Analysis Run" in description and "Usually followed by" in description
 

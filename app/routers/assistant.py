@@ -67,9 +67,9 @@ def ask(
     responses={204: {"description": "No Question asked yet in this login session"}},
     operation_id="getCopilotConversation",
 )
-def conversation(request: Request, _: User = Depends(require("assistant:use")), db: Session = Depends(get_db)):
+def conversation(request: Request, user: User = Depends(require("assistant:use")), db: Session = Depends(get_db)):
     """The current login session's Conversation, turns in order, for rendering after a reload."""
-    conv = assistant.current_conversation(db, _session(db, request))
+    conv = assistant.current_conversation(db, _session(db, request), user)
     return conv if conv is not None else Response(status_code=204)
 
 

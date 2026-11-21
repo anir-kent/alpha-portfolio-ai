@@ -109,7 +109,7 @@ def test_one_request_answer_has_a_summary_and_suggested_questions_drop_tool_hist
 
 
 def test_invalid_lookup_arguments_fail_without_a_retry(app, login, model):
-    script = serve(app, ScriptedModel(call("look_up_portfolio")))
+    script = serve(app, ScriptedModel(call("look_up_portfolio", portfolio_id=["C001"])))
     turn = ask(login("advisor"), "Look it up", QUEUE).json()
     assert turn["outcome"] == "failed"
     assert len(script.requests) == turn["trajectory"]["requests_used"] == 1

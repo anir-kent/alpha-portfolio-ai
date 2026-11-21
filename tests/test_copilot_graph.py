@@ -22,7 +22,7 @@ def test_the_graph_has_a_node_per_lookup_and_copilot_function_plus_copilot_valid
     from app.assistant_agent import COPILOT
 
     nodes = set(COPILOT.get_graph().nodes) - {"__start__", "__end__"}
-    assert nodes == LOOKUPS | {"who_needs_attention", "copilot", "validate", "budget_exhausted"}
+    assert nodes == LOOKUPS | {"who_needs_attention", "focus_client", "copilot", "validate", "budget_exhausted"}
 
 
 def test_several_tool_calls_in_one_reply_run_in_order_and_each_is_in_the_trajectory(app, login, model):

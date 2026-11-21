@@ -28,13 +28,13 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import screen_context
-from app.copilot_cards import ResultCard, attention_card
-from app.db import AnalysisRunRow, LlmExchangeRow, User
+from app.copilot_cards import ClientCandidate, ClientChoiceCard, ResultCard, attention_card
+from app.db import AnalysisRunRow, ClientRow, LlmExchangeRow, User
 from app.grounding import ClaimResult
 from app.llm import LlmError, LlmRequest, parse_json_reply
 from app.llm_graph import system_prompt
 from app.market_data import MarketData
-from app.rbac import PERMISSIONS
+from app.rbac import PERMISSIONS, can_read_client_names
 from app.routers.analysis import QueueFilters, queue_view
 from app.screen_context import AuditFilters, ScreenContext, ScreenIdentity, ScreenKind, serialise
 from app.settings import Settings
@@ -83,10 +83,14 @@ class WorkflowState(BaseModel):
     focused_client: str | None = None
 
 
-def workflow_state(db: Session) -> WorkflowState:
-    """The workflow state a turn starts from."""
+def workflow_state(db: Session, focused_client: str | None = None) -> WorkflowState:
+    """The workflow state a turn starts from: the current Analysis Run, and `focused_client`, as the Conversation's
+    previous turn ended."""
     run = db.scalar(select(AnalysisRunRow).where(AnalysisRunRow.completed).order_by(AnalysisRunRow.id.desc()).limit(1))
-    return WorkflowState(analysis_run=AnalysisRunRef(id=run.id, status=run.outcome or "completed") if run else None)
+    return WorkflowState(
+        analysis_run=AnalysisRunRef(id=run.id, status=run.outcome or "completed") if run else None,
+        focused_client=focused_client,
+    )
 
 
 @dataclass
@@ -199,16 +203,27 @@ def look_up_queue(runtime: ToolRuntime[AssistantContext], filters: QueueFilters 
     return _result(deps, "look_up_queue", arguments, context, summarise)
 
 
+NO_FOCUSED_CLIENT = (
+    "There is no Focused Client and no Client was given. Ask the Advisor which Client they mean, or call focus_client."
+)
+
+
 @tool
-def look_up_portfolio(portfolio_id: str, runtime: ToolRuntime[AssistantContext]) -> str:
-    """Look up a Portfolio's permission-checked, PII-free Screen Context and citable engine figures."""
+def look_up_portfolio(runtime: ToolRuntime[AssistantContext], portfolio_id: str | None = None) -> str:
+    """Look up a Portfolio's permission-checked, PII-free Screen Context and citable engine figures. A Portfolio's id
+    is its Client's id. Without `portfolio_id` it looks up the Focused Client's Portfolio, and with neither it refuses
+    with `no_focused_client`."""
+    deps = runtime.context.deps
+    portfolio_id = portfolio_id or deps.workflow.focused_client
+    if portfolio_id is None:
+        return _refusal(deps, "look_up_portfolio", {}, "no_focused_client", NO_FOCUSED_CLIENT)
 
     def summarise(data: dict) -> str:
         summary = f"Portfolio {portfolio_id}: {len(data['holdings'])} holdings"
         drift = data["portfolio_drift_pp"]
         return summary + (f", drift {drift} pp" if drift is not None else "")
 
-    deps, arguments = runtime.context.deps, {"portfolio_id": portfolio_id}
+    arguments = {"portfolio_id": portfolio_id}
     context = _screen(deps, "portfolio", arguments, f"portfolio.{portfolio_id}.")
     return _result(deps, "look_up_portfolio", arguments, context, summarise)
 
@@ -316,6 +331,104 @@ def who_needs_attention(runtime: ToolRuntime[AssistantContext], top: int = 5) ->
     return context.text
 
 
+def _client_brief(client: ClientRow) -> dict:
+    """A Client as the model reads it: the id stands in for the name, and name and email are never included."""
+    return {
+        "id": client.id,
+        "risk_profile": client.risk_profile,
+        "objective": client.objective,
+        "horizon_years": client.horizon_years,
+        "review_due": client.review_due,
+    }
+
+
+def _visible_client(deps: AssistantDeps, client_id: str) -> ClientRow | None:
+    """The Client the user may open the Portfolio of, or None, whether it does not exist or is not permitted."""
+    if "portfolio:read" not in PERMISSIONS[deps.user.role]:
+        return None
+    return deps.db.get(ClientRow, client_id)
+
+
+def _name_matches(name: str, query: str) -> bool:
+    """Whether each word of `query` starts a word of `name`, in any case: "rahul" and "Rahul S" match "Rahul Sharma"."""
+    words = name.casefold().split()
+    return all(any(word.startswith(part) for word in words) for part in query.casefold().split())
+
+
+def _clients_named(deps: AssistantDeps, name: str) -> list[ClientRow]:
+    """The Clients the user can see whose name matches `name`, only those whose names the user may read: a full name
+    the user typed picks that Client alone. Never a Client outside the user's permissions."""
+    if not can_read_client_names(deps.user) or "portfolio:read" not in PERMISSIONS[deps.user.role]:
+        return []
+    clients = deps.db.scalars(select(ClientRow).order_by(ClientRow.id)).all()
+    exact = [c for c in clients if c.name.casefold() == name.strip().casefold()]
+    return exact or [c for c in clients if name.strip() and _name_matches(c.name, name)]
+
+
+def _set_focus(deps: AssistantDeps, client_id: str | None) -> None:
+    deps.workflow = deps.workflow.model_copy(update={"focused_client": client_id})
+
+
+@tool
+def focus_client(
+    runtime: ToolRuntime[AssistantContext],
+    client_id: str | None = None,
+    name: str | None = None,
+    clear: bool = False,
+) -> str:
+    """Set, change or clear the Focused Client: the Client the Advisor is working on, whom Client-level lookups and
+    Copilot Functions act on unless given another. Give `client_id` (e.g. "C003", a Client id is also its Portfolio id) or the `name` the
+    Advisor used (e.g. "Rahul"), or `clear=true` to clear it. Use it when the Advisor says "focus on ...", picks a Client,
+    or asks about a Client by name.
+    A name matching several Clients returns their `candidates` and changes nothing: ask the Advisor which one they mean
+    (they are shown the candidates by name). A name matching none refuses with `no_matching_client`. Never repeat a
+    Client's name in the Answer: refer to the Client by id. Usually followed by a lookup or Copilot Function on that Client."""
+    deps = runtime.context.deps
+    arguments = {
+        key: value
+        for key, value in {"client_id": client_id, "name": name, "clear": "true" if clear else None}.items()
+        if value is not None
+    }
+    if clear:
+        _set_focus(deps, None)
+        _record(deps, "focus_client", arguments, "Focused Client cleared")
+        return serialise({"focused_client": None})
+    if client_id is not None:
+        client = _visible_client(deps, client_id)
+        if client is None:
+            _record(deps, "focus_client", arguments, NOT_PERMITTED)
+            return NOT_PERMITTED
+        matches = [client]
+    elif name is not None:
+        matches = _clients_named(deps, name)
+    else:
+        return _refusal(deps, "focus_client", arguments, "no_client_given", "Give a client_id or a name, or clear.")
+    if not matches:
+        message = "No Client you can see has that name. Ask the Advisor for the Client's name or id."
+        return _refusal(deps, "focus_client", arguments, "no_matching_client", message)
+    if len(matches) > 1:
+        pii = can_read_client_names(deps.user)
+        deps.cards.append(
+            ClientChoiceCard(
+                candidates=[
+                    ClientCandidate(client_id=c.id, name=c.name if pii else None, risk_profile=c.risk_profile)
+                    for c in matches
+                ]
+            )
+        )
+        _record(deps, "focus_client", arguments, f"ambiguous: {len(matches)} candidates")
+        return serialise(
+            {
+                "candidates": [_client_brief(c) for c in matches],
+                "message": "Several Clients match. Ask the Advisor which one they mean; the Focused Client is unchanged.",
+            }
+        )
+    [client] = matches
+    _set_focus(deps, client.id)
+    _record(deps, "focus_client", arguments, f"Focused Client: {client.id}")
+    return serialise({"focused_client": _client_brief(client)})
+
+
 LOOKUP_TOOLS = (
     look_up_queue,
     look_up_portfolio,
@@ -325,7 +438,7 @@ LOOKUP_TOOLS = (
     look_up_governance,
     list_approved_insights,
 )
-COPILOT_FUNCTIONS = (who_needs_attention,)
+COPILOT_FUNCTIONS = (who_needs_attention, focus_client)
 ASSISTANT_TOOLS = (*LOOKUP_TOOLS, *COPILOT_FUNCTIONS)
 TOOLS_BY_NAME = {lookup.name: lookup for lookup in ASSISTANT_TOOLS}
 
@@ -419,8 +532,13 @@ def _tool_node(lookup: BaseTool) -> Callable[..., dict]:
         )
         cards_before = len(runtime.context.deps.cards)
         result = lookup.invoke({**call, "args": {**call["args"], "runtime": tool_runtime}}, config)
-        produced = [card.model_dump(mode="json") for card in runtime.context.deps.cards[cards_before:]]
-        return {"messages": [result], "result_cards": [*state.get("result_cards", []), *produced]}
+        deps = runtime.context.deps
+        produced = [card.model_dump(mode="json") for card in deps.cards[cards_before:]]
+        return {
+            "messages": [result],
+            "result_cards": [*state.get("result_cards", []), *produced],
+            "focused_client": deps.workflow.focused_client,  # as `focus_client` left it
+        }
 
     return run_lookup
 

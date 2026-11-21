@@ -47,7 +47,7 @@ The inventory below is checked against [the prompt registry](../../app/prompts.p
 | Research Tilt | `research_tilt@v1` | Propose pp per supplied approved Insight; code validates and bounds it |
 | Recommendation memo | `recommendation_narrative@v1` | Explain the engine's Recommendation through cited Claims |
 | Queue narrative | `priority_narrative@v1` | Explain priority through cited Claims; cannot re-score or rank Clients |
-| Copilot Answer and platform brief | `assistant_answer@v6` | Explain platform/screen/lookup data and Copilot Function results; choose and chain Copilot Functions (Advisors only) and Suggested Questions and Functions; bounded requests, one possible self-correction |
+| Copilot Answer and platform brief | `assistant_answer@v7` | Explain platform/screen/lookup data and Copilot Function results; choose and chain Copilot Functions (Advisors only) and Suggested Questions and Functions; bounded requests, one possible self-correction |
 
 ### Evaluation method
 

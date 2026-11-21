@@ -4,9 +4,9 @@ A card holds the engine's figures exactly as the screen it links to serves them,
 user only. The model reads the tool's own PII-free result, never a card.
 """
 
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.routers.analysis import Queue, QueueRow
 
@@ -22,7 +22,20 @@ class AttentionCard(BaseModel):
     link: str = "/queue"  # "Open full Queue"
 
 
-ResultCard = AttentionCard  # one kind so far; later Copilot Functions add theirs as a tagged union on `kind`
+class ClientCandidate(BaseModel):
+    client_id: str
+    name: str | None  # masked (None) for a role that may not read Client names
+    risk_profile: str
+
+
+class ClientChoiceCard(BaseModel):
+    """The Clients a name matched, for the Advisor to pick one: `focus_client` changed nothing."""
+
+    kind: Literal["client_choice"] = "client_choice"
+    candidates: list[ClientCandidate]  # by Client id
+
+
+ResultCard = Annotated[AttentionCard | ClientChoiceCard, Field(discriminator="kind")]
 
 
 def attention_card(queue: Queue, top: int) -> AttentionCard:

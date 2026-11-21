@@ -2847,6 +2847,59 @@
         ],
         "title": "ClassDriftOut"
       },
+      "ClientCandidate": {
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "risk_profile": {
+            "type": "string",
+            "title": "Risk Profile"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "name",
+          "risk_profile"
+        ],
+        "title": "ClientCandidate"
+      },
+      "ClientChoiceCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "client_choice",
+            "title": "Kind",
+            "default": "client_choice"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ClientCandidate"
+            },
+            "type": "array",
+            "title": "Candidates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "candidates"
+        ],
+        "title": "ClientChoiceCard",
+        "description": "The Clients a name matched, for the Advisor to pick one: `focus_client` changed nothing."
+      },
       "ClientOut": {
         "properties": {
           "id": {
@@ -3985,6 +4038,32 @@
           "findings"
         ],
         "title": "FlaggedRuleOut"
+      },
+      "FocusedClient": {
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "name"
+        ],
+        "title": "FocusedClient",
+        "description": "The Focused Client as the chip names it, for the user only: the prompt's workflow state carries the id alone."
       },
       "GovernanceOut": {
         "properties": {
@@ -6603,7 +6682,21 @@
           },
           "cards": {
             "items": {
-              "$ref": "#/components/schemas/AttentionCard"
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/AttentionCard"
+                },
+                {
+                  "$ref": "#/components/schemas/ClientChoiceCard"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "kind",
+                "mapping": {
+                  "client_choice": "#/components/schemas/ClientChoiceCard",
+                  "who_needs_attention": "#/components/schemas/AttentionCard"
+                }
+              }
             },
             "type": "array",
             "title": "Cards",
@@ -6612,6 +6705,16 @@
           "workflow": {
             "$ref": "#/components/schemas/WorkflowState",
             "default": {}
+          },
+          "focused_client": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FocusedClient"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

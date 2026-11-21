@@ -31,6 +31,7 @@ from app.exchanges import ModelLlm
 from app.grounding import CheckSubject, Claim, ClaimResult
 from app.llm import LlmError, LlmRequest, LlmResponse, exchange_ref
 from app.market_data import MarketData
+from app.rbac import can_read_client_names
 from app.screen_context import ScreenIdentity
 from app.settings import Settings
 from app.timeutil import as_utc
@@ -129,6 +130,20 @@ class Answer(BaseModel):
     suggested_functions: list[str] = []  # Suggested Functions; always empty for a role without Copilot Functions
 
 
+class FocusedClient(BaseModel):
+    """The Focused Client as the chip names it, for the user only: the prompt's workflow state carries the id alone."""
+
+    client_id: str
+    name: str | None  # None for a role that may not read Client names
+
+
+def _focused_client_chip(db: Session, user: User, workflow: WorkflowState) -> FocusedClient | None:
+    client = db.get(ClientRow, workflow.focused_client) if workflow.focused_client else None
+    if client is None:
+        return None
+    return FocusedClient(client_id=client.id, name=client.name if can_read_client_names(user) else None)
+
+
 class Turn(BaseModel):
     seq: int
     question: str
@@ -143,6 +158,7 @@ class Turn(BaseModel):
     grounding_check_id: str | None  # the check of this turn's Claims; None when it had none
     cards: list[ResultCard] = []  # the result cards the turn's Copilot Functions produced, in order
     workflow: WorkflowState = WorkflowState()  # the workflow state as the turn ended
+    focused_client: FocusedClient | None = None  # the workflow state's Focused Client, named for the chip
 
 
 _CARDS = TypeAdapter(list[ResultCard])
@@ -204,6 +220,34 @@ def _history(db: Session, session: SessionRow, pairs: int) -> list[tuple[str, st
         .limit(pairs)
     ).all()
     return [(r.question, Answer.model_validate_json(r.answer_json or "").markdown) for r in reversed(rows)]
+
+
+def _workflow(row: AssistantTurnRow) -> WorkflowState:
+    """The workflow state as the turn ended."""
+    return WorkflowState.model_validate_json(row.workflow_json) if row.workflow_json else WorkflowState()
+
+
+def _starting_focus(
+    db: Session, session: SessionRow, screen: ScreenIdentity, context: screen_context.ScreenContext | None
+) -> str | None:
+    """The Focused Client a turn starts with. It carries over from the open Conversation's latest turn, between the
+    Copilot page and the drawer, and ends with the Conversation. Arriving on a Portfolio screen the user can read (the
+    previous turn was asked elsewhere) makes its Client the Focused Client; later turns there keep any change or clear."""
+    conv = _open_conversation(db, session.token_hash)
+    latest = (
+        db.scalar(
+            select(AssistantTurnRow)
+            .where(AssistantTurnRow.conversation_id == conv.id)
+            .order_by(AssistantTurnRow.seq.desc())
+            .limit(1)
+        )
+        if conv
+        else None
+    )
+    arrived = latest is None or ScreenIdentity.model_validate_json(latest.screen_json) != screen
+    if context is not None and screen.kind == "portfolio" and arrived:
+        return context.portfolio_id  # a Portfolio's id is its Client's
+    return _workflow(latest).focused_client if latest else None
 
 
 def _strings(value: object) -> list[str]:
@@ -284,7 +328,7 @@ def ask(
     reply: AssistantReply | None = None
     reason: FailureReason | None = None
     deps = AssistantDeps(user, db, market, settings, dict(context.figures) if context else {}, [])
-    deps.workflow = workflow_state(db)
+    deps.workflow = workflow_state(db, _starting_focus(db, session, screen, context))
     if context is None:  # nothing readable: refuse without calling the model or saying whether the entity exists
         outcome = "refused"
     else:
@@ -408,6 +452,7 @@ def ask(
         trajectory=trajectory,
         cards=deps.cards,
         workflow=deps.workflow,
+        focused_client=_focused_client_chip(db, user, deps.workflow),
     )
 
 
@@ -417,8 +462,9 @@ class Conversation(BaseModel):
     turns: list[Turn]
 
 
-def _turn(row: AssistantTurnRow) -> Turn:
+def _turn(db: Session, user: User, row: AssistantTurnRow) -> Turn:
     screen = ScreenIdentity.model_validate_json(row.screen_json)
+    workflow = _workflow(row)
     return Turn(
         seq=row.seq,
         question=row.question,
@@ -433,11 +479,12 @@ def _turn(row: AssistantTurnRow) -> Turn:
         grounding_check_id=row.grounding_check_id,
         trajectory=Trajectory.model_validate_json(row.trajectory_json) if row.trajectory_json else None,
         cards=_CARDS.validate_json(row.cards_json) if row.cards_json else [],
-        workflow=WorkflowState.model_validate_json(row.workflow_json) if row.workflow_json else WorkflowState(),
+        workflow=workflow,
+        focused_client=_focused_client_chip(db, user, workflow),
     )
 
 
-def current_conversation(db: Session, session: SessionRow) -> Conversation | None:
+def current_conversation(db: Session, session: SessionRow, user: User) -> Conversation | None:
     """The login session's open Conversation with its turns in order, or None before its first Question."""
     conv = _open_conversation(db, session.token_hash)
     if conv is None:
@@ -445,4 +492,4 @@ def current_conversation(db: Session, session: SessionRow) -> Conversation | Non
     rows = db.scalars(
         select(AssistantTurnRow).where(AssistantTurnRow.conversation_id == conv.id).order_by(AssistantTurnRow.seq)
     ).all()
-    return Conversation(id=conv.id, started_at=conv.started_at, turns=[_turn(r) for r in rows])
+    return Conversation(id=conv.id, started_at=conv.started_at, turns=[_turn(db, user, r) for r in rows])

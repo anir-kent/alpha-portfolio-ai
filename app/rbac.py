@@ -69,3 +69,8 @@ PERMISSIONS = {role: perms | {"assistant:use"} for role, perms in PERMISSIONS.it
 PERMISSIONS["advisor"] = PERMISSIONS["advisor"] | {"copilot:act"}
 
 assert set(PERMISSIONS) == set(ROLES)
+
+
+def can_read_client_names(user) -> bool:
+    """Whether the user's role may read Client names and emails (`client:pii`); other roles see them masked."""
+    return "client:pii" in PERMISSIONS[user.role]

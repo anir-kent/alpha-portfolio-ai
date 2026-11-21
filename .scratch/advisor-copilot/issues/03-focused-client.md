@@ -8,11 +8,11 @@ See spec: Focused Client stories, Tools.
 
 **Status:** ready-for-agent
 
-- [ ] `focus_client` sets, changes and clears the Focused Client by id or name, and the turn's workflow state reflects it
-- [ ] Name matching never returns a Client the user cannot see; ambiguous names return candidates
-- [ ] A Portfolio Screen Context sets the Focused Client at the start of the turn
-- [ ] The Focused Client persists across page and drawer within the Conversation and ends with it
-- [ ] The chip shows the Focused Client and offers clear
-- [ ] Focus changes are part of the Conversation record
-- [ ] `no_focused_client` structured refusal is returned and the agent recovers by asking or by calling `focus_client`
-- [ ] Tests on the HTTP API seam cover the above
+- [x] `focus_client` sets, changes and clears the Focused Client by id or name, and the turn's workflow state reflects it
+- [x] Name matching never returns a Client the user cannot see; ambiguous names return candidates
+- [x] A Portfolio Screen Context sets the Focused Client at the start of the turn
+- [x] The Focused Client persists across page and drawer within the Conversation and ends with it
+- [x] The chip shows the Focused Client and offers clear
+- [x] Focus changes are part of the Conversation record
+- [x] `no_focused_client` structured refusal is returned and the agent recovers by asking or by calling `focus_client`
+- [x] Tests on the HTTP API seam cover the above
