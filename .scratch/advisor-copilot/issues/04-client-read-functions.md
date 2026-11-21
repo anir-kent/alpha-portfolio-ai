@@ -13,12 +13,12 @@ See spec: The eight Copilot Functions, Tools.
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Five tools, each with its own node and a description stating what it needs and what usually follows
-- [ ] Each card's figures match the existing Portfolio or Recommendation endpoint for the same Client and run
-- [ ] Each refusal reason is returned as a tool result and the turn continues
-- [ ] A chain of several of these tools in one turn returns every card in order
-- [ ] A chain exceeding the Request budget ends with `budget_exhausted` and keeps the cards produced
-- [ ] Claims citing card figures are grounded; a mismatched figure is flagged
-- [ ] Tests on the HTTP API seam with a scripted model cover the above
+- [x] Five tools, each with its own node and a description stating what it needs and what usually follows
+- [x] Each card's figures match the existing Portfolio or Recommendation endpoint for the same Client and run
+- [x] Each refusal reason is returned as a tool result and the turn continues
+- [x] A chain of several of these tools in one turn returns every card in order
+- [x] A chain exceeding the Request budget ends with `budget_exhausted` and keeps the cards produced
+- [x] Claims citing card figures are grounded; a mismatched figure is flagged
+- [x] Tests on the HTTP API seam with a scripted model cover the above

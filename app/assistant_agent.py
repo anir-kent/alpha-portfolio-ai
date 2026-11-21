@@ -28,7 +28,18 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import screen_context
-from app.copilot_cards import ClientCandidate, ClientChoiceCard, ResultCard, attention_card
+from app.copilot_cards import (
+    ClientCandidate,
+    ClientChoiceCard,
+    DriftCard,
+    ResultCard,
+    RiskCard,
+    SuitabilityCard,
+    TiltCard,
+    TiltInsight,
+    TradeLinesCard,
+    attention_card,
+)
 from app.db import AnalysisRunRow, ClientRow, LlmExchangeRow, User
 from app.grounding import ClaimResult
 from app.llm import LlmError, LlmRequest, parse_json_reply
@@ -36,6 +47,7 @@ from app.llm_graph import system_prompt
 from app.market_data import MarketData
 from app.rbac import PERMISSIONS, can_read_client_names
 from app.routers.analysis import QueueFilters, queue_view
+from app.routers.portfolios import PortfolioDetail, portfolio_detail
 from app.screen_context import AuditFilters, ScreenContext, ScreenIdentity, ScreenKind, serialise
 from app.settings import Settings
 
@@ -429,6 +441,235 @@ def focus_client(
     return serialise({"focused_client": _client_brief(client)})
 
 
+def _client_detail(
+    runtime: ToolRuntime[AssistantContext], name: str, client_id: str | None, *permissions: str
+) -> tuple[PortfolioDetail, dict[str, str]] | str:
+    """The Portfolio of the Client a Client-level Copilot Function acts on, as the Portfolio screen serves it: the given
+    Client, else the Focused Client. Otherwise the tool's result: a refusal with no Client, or the same
+    not-permitted result for a Client that does not exist and one the user may not read."""
+    deps = runtime.context.deps
+    client_id = client_id or deps.workflow.focused_client
+    if client_id is None:
+        return _refusal(deps, name, {}, "no_focused_client", NO_FOCUSED_CLIENT)
+    arguments = {"client_id": client_id}
+    allowed = all(p in PERMISSIONS[deps.user.role] for p in ("portfolio:read", *permissions))
+    detail = portfolio_detail(deps.db, deps.market, client_id, deps.user) if allowed else None
+    if detail is None:
+        _record(deps, name, arguments, NOT_PERMITTED)
+        return NOT_PERMITTED
+    return detail, arguments
+
+
+def _function_result(
+    deps: AssistantDeps, name: str, arguments: dict[str, str], card: ResultCard, context, summary: str
+) -> str:
+    """A Client-level Copilot Function's success: its card for the Advisor, and the context and figures for the model."""
+    deps.cards.append(card)
+    deps.figures.update(context.figures)
+    _record(deps, name, arguments, summary)
+    return context.text
+
+
+def _no_current_run(deps: AssistantDeps, name: str, arguments: dict[str, str]) -> str:
+    """The `no_current_run` refusal of a Client-level function whose figures come from an Analysis Run."""
+    message = "No Analysis Run has completed yet for this Client. Suggest Run Analysis."
+    return _refusal(deps, name, arguments, "no_current_run", message)
+
+
+def _no_recommendation(deps: AssistantDeps, name: str, arguments: dict[str, str]) -> str:
+    """The `no_recommendation` refusal: the Client has no current Recommendation."""
+    message = (
+        "This Client has no current Recommendation: the Portfolio is within tolerance, or no run has produced one."
+    )
+    return _refusal(deps, name, arguments, "no_recommendation", message)
+
+
+_CLIENT_ARGUMENT = (
+    "`client_id` is optional: without it the Focused Client is used, and with neither it refuses with "
+    "`no_focused_client`, so ask the Advisor which Client or call focus_client."
+)
+
+
+@tool
+def explain_drift(runtime: ToolRuntime[AssistantContext], client_id: str | None = None) -> str:
+    """Copilot Function "Explain drift": the Client's Asset-Class Drift and Portfolio Drift, in percentage points,
+    against the Tolerance Band of their risk profile, from the current Analysis Run. The Advisor is shown a card that
+    links to the Portfolio, so explain what is out of line rather than repeat the table. Use it when the Advisor asks
+    why a Client drifted or which asset class is off. {client_arg}
+    Needs a current Analysis Run: without one it refuses with `no_current_run`. Usually followed by Check suitability
+    or Propose Trade Lines. Figures are named `portfolio.<Portfolio>.drift...`."""
+    deps = runtime.context.deps
+    found = _client_detail(runtime, "explain_drift", client_id)
+    if isinstance(found, str):
+        return found
+    detail, arguments = found
+    if detail.drift is None:
+        return _no_current_run(deps, "explain_drift", arguments)
+    drift = detail.drift
+    card = DriftCard(
+        client_id=detail.portfolio_id,
+        run_id=drift.run_id,
+        as_of=drift.as_of,
+        portfolio_drift_pp=drift.portfolio_drift_pp,
+        tolerance_band=drift.tolerance_band,
+        asset_classes=drift.asset_classes,
+        link=f"/portfolios/{detail.portfolio_id}",
+    )
+    summary = f"drift {card.portfolio_drift_pp} pp over {len(card.asset_classes)} asset classes"
+    return _function_result(deps, "explain_drift", arguments, card, screen_context.explain_drift(card), summary)
+
+
+@tool
+def check_risk(runtime: ToolRuntime[AssistantContext], client_id: str | None = None) -> str:
+    """Copilot Function "Check risk": the risk component of the Client's priority as the engine scores it (raw value,
+    weight and points), with the priority score and label it feeds, from the current Analysis Run. The Advisor is shown a
+    card, so explain what the risk figure says about urgency. Use it when the Advisor asks how risky a Client is or why
+    their priority is high. {client_arg}
+    Needs a current Analysis Run: without one it refuses with `no_current_run`. Usually followed by Explain drift.
+    Figures are named `portfolio.<Portfolio>.risk...` and `portfolio.<Portfolio>.priority.score`."""
+    deps = runtime.context.deps
+    found = _client_detail(runtime, "check_risk", client_id, "queue:read")
+    if isinstance(found, str):
+        return found
+    detail, arguments = found
+    queue = queue_view(deps.db, deps.user, QueueFilters())
+    row = next((r for r in queue.items if r.client_id == detail.portfolio_id), None)
+    if queue.run_id is None or row is None:
+        return _no_current_run(deps, "check_risk", arguments)
+    card = RiskCard(
+        client_id=row.client_id,
+        run_id=queue.run_id,
+        as_of=queue.as_of,
+        risk_profile=row.risk_profile,
+        score=row.score,
+        label=row.label,
+        risk=next(c for c in row.components if c.name == "risk"),
+        link=f"/portfolios/{row.client_id}",
+    )
+    summary = f"risk {card.risk.raw} raw, {card.risk.points} points of {card.score}"
+    return _function_result(deps, "check_risk", arguments, card, screen_context.check_risk(card), summary)
+
+
+@tool
+def check_suitability(runtime: ToolRuntime[AssistantContext], client_id: str | None = None) -> str:
+    """Copilot Function "Check suitability": each Suitability Rule's pass, warning or breach with the numbers behind it
+    (actual against limit), for the Client's Portfolio and, when there is one, for its Recommendation post-trade. The
+    Advisor is shown a card, so explain which rules flag and why. Use it when the Advisor asks whether a Client is
+    suitable or whether a rebalance breaks a rule. {client_arg}
+    Needs a current Analysis Run: without one it refuses with `no_current_run`. Without a Recommendation only the
+    Portfolio's rules are shown. A rule in breach means a Compliance Officer must sign off the Recommendation.
+    Usually followed by Propose Trade Lines. Figures are named `portfolio.<Portfolio>.suitability...` and
+    `portfolio.<Portfolio>.recommendation.<Recommendation>.suitability...`."""
+    deps = runtime.context.deps
+    found = _client_detail(runtime, "check_suitability", client_id)
+    if isinstance(found, str):
+        return found
+    detail, arguments = found
+    if detail.suitability is None:
+        return _no_current_run(deps, "check_suitability", arguments)
+    rec = detail.recommendation if "recommendation:read" in PERMISSIONS[deps.user.role] else None
+    card = SuitabilityCard(
+        client_id=detail.portfolio_id,
+        run_id=detail.suitability.run_id,
+        portfolio=detail.suitability,
+        recommendation_id=rec.id if rec else None,
+        post_trade=rec.suitability if rec else None,
+        link=f"/portfolios/{detail.portfolio_id}",
+    )
+    post = f", post-trade {card.post_trade.status}" if card.post_trade else ""
+    summary = f"suitability: portfolio {card.portfolio.status}{post}"
+    return _function_result(deps, "check_suitability", arguments, card, screen_context.check_suitability(card), summary)
+
+
+@tool
+def suggest_research_tilt(runtime: ToolRuntime[AssistantContext], client_id: str | None = None) -> str:
+    """Copilot Function "Suggest Research Tilt": the Client's current Recommendation's Research Tilt, per sector or asset
+    class what the AI proposed and what the engine allowed within its bound, with the approved Insights and Report
+    passages behind it. Quote a passage verbatim, with its Report id and page, to cite it. The Advisor is shown a card.
+    Use it when the Advisor asks how research shaped the proposal. {client_arg}
+    Needs a current Recommendation (else `no_recommendation`) and at least one approved Insight (else
+    `no_approved_insight`: only a Research Analyst can approve one, so tell the Advisor to ask them).
+    Usually followed by Propose Trade Lines. Figures are named
+    `portfolio.<Portfolio>.recommendation.<Recommendation>.tilt...`."""
+    deps = runtime.context.deps
+    found = _client_detail(runtime, "suggest_research_tilt", client_id, "recommendation:read")
+    if isinstance(found, str):
+        return found
+    detail, arguments = found
+    rec = detail.recommendation
+    if rec is None:
+        return _no_recommendation(deps, "suggest_research_tilt", arguments)
+    tilt = rec.research.tilt if rec.research else None
+    if tilt is None:
+        message = (
+            "No approved Insight shaped this Recommendation. A Research Analyst has to approve an Insight, then an "
+            "Analysis Run can tilt on it. The Advisor cannot do this."
+        )
+        return _refusal(deps, "suggest_research_tilt", arguments, "no_approved_insight", message)
+    insights = screen_context.tilt_insights(deps.db, deps.user, tilt)
+    card = TiltCard(
+        client_id=detail.portfolio_id,
+        recommendation_id=rec.id,
+        version=rec.version,
+        tilt=tilt,
+        insights=[
+            TiltInsight(
+                id=i.id,
+                report_id=i.report_id,
+                page=i.page,
+                subject_kind=i.subject_kind,
+                subject=i.subject,
+                direction=i.direction,
+                confidence=i.confidence,
+                passage=i.passage,
+            )
+            for i in insights
+        ],
+        link=f"/portfolios/{detail.portfolio_id}",
+    )
+    context = screen_context.suggest_research_tilt(deps.db, card, insights)
+    summary = f"research tilt: {len(tilt.entries)} entries from {len(insights)} Insights"
+    return _function_result(deps, "suggest_research_tilt", arguments, card, context, summary)
+
+
+@tool
+def propose_trade_lines(runtime: ToolRuntime[AssistantContext], client_id: str | None = None) -> str:
+    """Copilot Function "Propose Trade Lines": the Client's current Recommendation's Trade Lines (buy or sell, quantity,
+    amount, share of the Portfolio), its turnover and the post-trade weights against target. The Advisor is shown a card
+    that links to the Recommendation. Use it when the Advisor asks what to trade or what the rebalance looks like.
+    {client_arg}
+    Needs a current Recommendation: without one it refuses with `no_recommendation`. Usually followed by Check
+    suitability, or by writing the Advisor memo. Figures are named
+    `portfolio.<Portfolio>.recommendation.<Recommendation>.trade_line...`."""
+    deps = runtime.context.deps
+    found = _client_detail(runtime, "propose_trade_lines", client_id, "recommendation:read")
+    if isinstance(found, str):
+        return found
+    detail, arguments = found
+    rec = detail.recommendation
+    if rec is None:
+        return _no_recommendation(deps, "propose_trade_lines", arguments)
+    card = TradeLinesCard(
+        client_id=detail.portfolio_id,
+        recommendation_id=rec.id,
+        version=rec.version,
+        status=rec.status,
+        run_id=rec.run_id,
+        total_value=rec.total_value,
+        turnover_pct=rec.turnover_pct,
+        trade_lines=rec.trade_lines,
+        post_trade_drift=rec.post_trade_drift,
+        link=f"/portfolios/{detail.portfolio_id}",
+    )
+    summary = f"{len(card.trade_lines)} trade lines, turnover {card.turnover_pct}%"
+    context = screen_context.propose_trade_lines(deps.db, card)
+    return _function_result(deps, "propose_trade_lines", arguments, card, context, summary)
+
+
+for _function in (explain_drift, check_risk, check_suitability, suggest_research_tilt, propose_trade_lines):
+    _function.description = _function.description.replace("{client_arg}", _CLIENT_ARGUMENT)
+
+
 LOOKUP_TOOLS = (
     look_up_queue,
     look_up_portfolio,
@@ -438,7 +679,15 @@ LOOKUP_TOOLS = (
     look_up_governance,
     list_approved_insights,
 )
-COPILOT_FUNCTIONS = (who_needs_attention, focus_client)
+COPILOT_FUNCTIONS = (
+    who_needs_attention,
+    focus_client,
+    explain_drift,
+    check_risk,
+    check_suitability,
+    suggest_research_tilt,
+    propose_trade_lines,
+)
 ASSISTANT_TOOLS = (*LOOKUP_TOOLS, *COPILOT_FUNCTIONS)
 TOOLS_BY_NAME = {lookup.name: lookup for lookup in ASSISTANT_TOOLS}
 

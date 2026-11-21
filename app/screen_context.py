@@ -23,9 +23,11 @@ from app.rbac import PERMISSIONS
 from app.settings import Settings
 
 if TYPE_CHECKING:
-    from app.routers.analysis import QueueRow
+    from app.copilot_cards import DriftCard, RiskCard, SuitabilityCard, TiltCard, TradeLinesCard
+    from app.routers.analysis import QueueRow, RuleOut
     from app.routers.approvals import ApprovalItem
     from app.routers.portfolios import PortfolioDetail
+    from app.routers.recommendations import TiltOut
 
 ScreenKind = Literal[
     "copilot",
@@ -305,12 +307,7 @@ def _recommendation(
     narrative = rec.research.narrative if rec.research else None
     # Report passages are shown only to roles that may read Insights; the section is absent for the others.
     reads_insights = _can(user, "insight:read")
-    insight_ids = sorted({i for e in tilt.entries for i in e.insight_ids}) if tilt else []
-    insights = (
-        list(db.scalars(select(InsightRow).where(InsightRow.id.in_(insight_ids)).order_by(InsightRow.id)))
-        if reads_insights
-        else []
-    )
+    insights = tilt_insights(db, user, tilt)
     lines = [{"line": n, **line.model_dump()} for n, line in enumerate(rec.trade_lines, start=1)]
     selected = _selected_recommendation_item(screen.selected_item, lines, insights)
     if screen.selected_item is not None and selected is None:
@@ -410,6 +407,159 @@ def _fenced_passages(insights: list[InsightRow]) -> str:
         *(_fence("REPORT_PASSAGE", f"insight={i.id} report={i.report_id} page={i.page}", i.passage) for i in insights),
     ]
     return "\n".join(blocks)
+
+
+# --- Client Copilot Functions (not screens): each is built from its result card ----------------------------------------
+
+
+def _function_context(
+    function: str, client_id: str, card_data: dict, figures: dict[str, float], note: str
+) -> ScreenContext:
+    """What a Client-level Copilot Function tells the model: the card's figures with the Client id standing in for the
+    name, and the figures a Claim can cite."""
+    context = {"function": function, "client_id": client_id, **card_data, "note": note, "figures": figures}
+    return ScreenContext(label=function, portfolio_id=client_id, text=serialise(context), figures=figures)
+
+
+_CARD_NOTE = "The Advisor sees these figures as a card with a link to the full screen."
+
+
+def explain_drift(card: "DriftCard") -> ScreenContext:
+    """Asset-Class Drift and Portfolio Drift against the Tolerance Band, figures named as the Portfolio screen's."""
+    figures = {
+        "latest_analysis_run.run_id": float(card.run_id),
+        "portfolio_drift_pp": card.portfolio_drift_pp,
+        "tolerance_band.warn": card.tolerance_band.warn,
+        "tolerance_band.breach": card.tolerance_band.breach,
+        **grounding.drift_figures("drift", (row.model_dump() for row in card.asset_classes)),
+    }
+    data = {
+        "run_id": card.run_id,
+        "as_of": card.as_of,
+        "portfolio_drift_pp": card.portfolio_drift_pp,
+        "tolerance_band": card.tolerance_band.model_dump(),
+        "asset_class_drift": [row.model_dump() for row in card.asset_classes],
+    }
+    return _function_context(
+        "explain_drift", card.client_id, data, _prefixed(figures, f"portfolio.{card.client_id}."), _CARD_NOTE
+    )
+
+
+def check_risk(card: "RiskCard") -> ScreenContext:
+    """The risk component of the Client's priority, with the priority score it feeds."""
+    figures = {
+        "priority.score": card.score,
+        "risk.raw": card.risk.raw,
+        "risk.weight": card.risk.weight,
+        "risk.points": card.risk.points,
+    }
+    data = {
+        "run_id": card.run_id,
+        "as_of": card.as_of,
+        "risk_profile": card.risk_profile,
+        "priority_score": card.score,
+        "priority_label": card.label,
+        "risk_component": card.risk.model_dump(),
+    }
+    return _function_context(
+        "check_risk", card.client_id, data, _prefixed(figures, f"portfolio.{card.client_id}."), _CARD_NOTE
+    )
+
+
+def _rule_figures(rules: "list[RuleOut]", prefix: str) -> dict[str, float]:
+    """Each finding's `actual` and `limit`, named `<prefix>.<rule id>.<subject>.<key>`."""
+    return {
+        f"{prefix}.{rule.rule_id}.{finding.subject}.{key}": getattr(finding, key)
+        for rule in rules
+        for finding in rule.findings
+        for key in ("actual", "limit")
+    }
+
+
+def check_suitability(card: "SuitabilityCard") -> ScreenContext:
+    """Each Suitability Rule's status and findings for the Portfolio and, when there is a Recommendation, post-trade."""
+    base = f"portfolio.{card.client_id}."
+    figures = _rule_figures(card.portfolio.rules, f"{base}suitability")
+    data: dict = {
+        "run_id": card.run_id,
+        "portfolio_suitability": card.portfolio.model_dump(),
+        "post_trade_suitability": card.post_trade.model_dump() if card.post_trade else None,
+    }
+    if card.post_trade is not None:
+        data["recommendation_id"] = card.recommendation_id
+        figures |= _rule_figures(card.post_trade.rules, f"{base}recommendation.{card.recommendation_id}.suitability")
+    return _function_context("check_suitability", card.client_id, data, figures, _CARD_NOTE)
+
+
+def tilt_insights(db: Session, user: User, tilt: "TiltOut | None") -> list[InsightRow]:
+    """The Insights a Research Tilt cites, only for roles that may read Insights, by id."""
+    insight_ids = sorted({i for e in tilt.entries for i in e.insight_ids}) if tilt else []
+    if not insight_ids or not _can(user, "insight:read"):
+        return []
+    return list(db.scalars(select(InsightRow).where(InsightRow.id.in_(insight_ids)).order_by(InsightRow.id)))
+
+
+def _recommendation_figures(db: Session, rec_id: int, prefixes: tuple[str, ...]) -> dict[str, float]:
+    """The engine figures of Recommendation `rec_id` whose names start with one of `prefixes`, named as a looked-up
+    Recommendation names them, under its Portfolio."""
+    row = db.get(RecommendationRow, rec_id)
+    assert row is not None
+    figures = {k: v for k, v in grounding.engine_figures(db, row).items() if k.startswith(prefixes)}
+    return _prefixed(figures, f"portfolio.{row.client_id}.recommendation.{row.id}.")
+
+
+def suggest_research_tilt(db: Session, card: "TiltCard", insights: list[InsightRow]) -> ScreenContext:
+    """The Research Tilt's entries (what the AI proposed, what the engine allowed) and the approved Insights behind
+    them, their Report passages fenced as untrusted data after the JSON so a Claim can quote them."""
+    figures = _recommendation_figures(db, card.recommendation_id, ("tilt.",))
+    data = {
+        "recommendation_id": card.recommendation_id,
+        "version": card.version,
+        "research_tilt": {
+            "status": card.tilt.status,
+            "bound_pp": card.tilt.bound_pp,
+            "entries": [e.model_dump() for e in card.tilt.entries],
+        },
+        "insights": [
+            {
+                "id": i.id,
+                "report_id": i.report_id,
+                "page": i.page,
+                "subject_kind": i.subject_kind,
+                "subject": i.subject,
+                "direction": i.direction,
+                "confidence": i.confidence,
+                "passage": "in REPORT PASSAGES below",
+            }
+            for i in insights
+        ],
+    }
+    context = _function_context("suggest_research_tilt", card.client_id, data, figures, _CARD_NOTE)
+    if not insights:
+        return context
+    return ScreenContext(
+        label=context.label,
+        portfolio_id=context.portfolio_id,
+        text=context.text + "\n\n" + _fenced_passages(insights),
+        figures=figures,
+    )
+
+
+def propose_trade_lines(db: Session, card: "TradeLinesCard") -> ScreenContext:
+    """The Recommendation's Trade Lines (numbered as its screen numbers them) and the post-trade weights."""
+    figures = _recommendation_figures(
+        db, card.recommendation_id, ("total_value", "turnover_pct", "trade_line", "post_trade_drift.")
+    )
+    data = {
+        "recommendation_id": card.recommendation_id,
+        "version": card.version,
+        "status": card.status,
+        "total_value": card.total_value,
+        "turnover_pct": card.turnover_pct,
+        "trade_lines": [{"line": n, **line.model_dump()} for n, line in enumerate(card.trade_lines, start=1)],
+        "post_trade_drift": [row.model_dump() for row in card.post_trade_drift],
+    }
+    return _function_context("propose_trade_lines", card.client_id, data, figures, _CARD_NOTE)
 
 
 # --- Approved Insights (an Assistant lookup, not a screen) -------------------------------------------------------------

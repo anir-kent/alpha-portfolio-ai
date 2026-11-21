@@ -3404,6 +3404,58 @@
         ],
         "title": "DecisionResult"
       },
+      "DriftCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "explain_drift",
+            "title": "Kind",
+            "default": "explain_drift"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "as_of": {
+            "type": "string",
+            "title": "As Of"
+          },
+          "portfolio_drift_pp": {
+            "type": "number",
+            "title": "Portfolio Drift Pp"
+          },
+          "tolerance_band": {
+            "$ref": "#/components/schemas/Band"
+          },
+          "asset_classes": {
+            "items": {
+              "$ref": "#/components/schemas/ClassDriftOut"
+            },
+            "type": "array",
+            "title": "Asset Classes"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "run_id",
+          "as_of",
+          "portfolio_drift_pp",
+          "tolerance_band",
+          "asset_classes",
+          "link"
+        ],
+        "title": "DriftCard",
+        "description": "Explain drift: the Focused Client's Asset-Class Drift and Portfolio Drift against the Tolerance Band, as the\nPortfolio endpoint serves them for the current Analysis Run."
+      },
       "DriftOut": {
         "properties": {
           "run_id": {
@@ -5671,6 +5723,67 @@
         ],
         "title": "RestrictionOut"
       },
+      "RiskCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "check_risk",
+            "title": "Kind",
+            "default": "check_risk"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "risk_profile": {
+            "type": "string",
+            "title": "Risk Profile"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "risk": {
+            "$ref": "#/components/schemas/ComponentOut"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "run_id",
+          "as_of",
+          "risk_profile",
+          "score",
+          "label",
+          "risk",
+          "link"
+        ],
+        "title": "RiskCard",
+        "description": "Check risk: the risk component of the Client's priority, with its score and label, as the Queue serves them."
+      },
       "RuleOut": {
         "properties": {
           "rule_id": {
@@ -6023,6 +6136,63 @@
         ],
         "title": "SuggestedQuestions"
       },
+      "SuitabilityCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "check_suitability",
+            "title": "Kind",
+            "default": "check_suitability"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "portfolio": {
+            "$ref": "#/components/schemas/SuitabilityOut"
+          },
+          "recommendation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommendation Id"
+          },
+          "post_trade": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PostTradeSuitability"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "run_id",
+          "portfolio",
+          "recommendation_id",
+          "post_trade",
+          "link"
+        ],
+        "title": "SuitabilityCard",
+        "description": "Check suitability: each Suitability Rule's result for the Portfolio, and for its Recommendation post-trade."
+      },
       "SuitabilityLimits": {
         "properties": {
           "max_equity_pct": {
@@ -6279,6 +6449,53 @@
         ],
         "title": "ThresholdsOut"
       },
+      "TiltCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "suggest_research_tilt",
+            "title": "Kind",
+            "default": "suggest_research_tilt"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "recommendation_id": {
+            "type": "integer",
+            "title": "Recommendation Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "tilt": {
+            "$ref": "#/components/schemas/TiltOut"
+          },
+          "insights": {
+            "items": {
+              "$ref": "#/components/schemas/TiltInsight"
+            },
+            "type": "array",
+            "title": "Insights"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "recommendation_id",
+          "version",
+          "tilt",
+          "insights",
+          "link"
+        ],
+        "title": "TiltCard",
+        "description": "Suggest Research Tilt: the Recommendation's Research Tilt, with the approved Insights and Report passages behind it."
+      },
       "TiltEntryOut": {
         "properties": {
           "subject_kind": {
@@ -6333,6 +6550,54 @@
           "insight_ids"
         ],
         "title": "TiltEntryOut"
+      },
+      "TiltInsight": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "subject_kind": {
+            "type": "string",
+            "title": "Subject Kind"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "direction": {
+            "type": "string",
+            "title": "Direction"
+          },
+          "confidence": {
+            "type": "string",
+            "title": "Confidence"
+          },
+          "passage": {
+            "type": "string",
+            "title": "Passage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "report_id",
+          "page",
+          "subject_kind",
+          "subject",
+          "direction",
+          "confidence",
+          "passage"
+        ],
+        "title": "TiltInsight"
       },
       "TiltOut": {
         "properties": {
@@ -6481,6 +6746,77 @@
           "pct_of_portfolio"
         ],
         "title": "TradeLineOut"
+      },
+      "TradeLinesCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "propose_trade_lines",
+            "title": "Kind",
+            "default": "propose_trade_lines"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "recommendation_id": {
+            "type": "integer",
+            "title": "Recommendation Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "total_value": {
+            "type": "number",
+            "title": "Total Value"
+          },
+          "turnover_pct": {
+            "type": "number",
+            "title": "Turnover Pct"
+          },
+          "trade_lines": {
+            "items": {
+              "$ref": "#/components/schemas/TradeLineOut"
+            },
+            "type": "array",
+            "title": "Trade Lines"
+          },
+          "post_trade_drift": {
+            "items": {
+              "$ref": "#/components/schemas/ClassDriftOut"
+            },
+            "type": "array",
+            "title": "Post Trade Drift"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "recommendation_id",
+          "version",
+          "status",
+          "run_id",
+          "total_value",
+          "turnover_pct",
+          "trade_lines",
+          "post_trade_drift",
+          "link"
+        ],
+        "title": "TradeLinesCard",
+        "description": "Propose Trade Lines: the Recommendation's Trade Lines and the post-trade weights."
       },
       "Trajectory": {
         "properties": {
@@ -6688,12 +7024,32 @@
                 },
                 {
                   "$ref": "#/components/schemas/ClientChoiceCard"
+                },
+                {
+                  "$ref": "#/components/schemas/DriftCard"
+                },
+                {
+                  "$ref": "#/components/schemas/RiskCard"
+                },
+                {
+                  "$ref": "#/components/schemas/SuitabilityCard"
+                },
+                {
+                  "$ref": "#/components/schemas/TiltCard"
+                },
+                {
+                  "$ref": "#/components/schemas/TradeLinesCard"
                 }
               ],
               "discriminator": {
                 "propertyName": "kind",
                 "mapping": {
+                  "check_risk": "#/components/schemas/RiskCard",
+                  "check_suitability": "#/components/schemas/SuitabilityCard",
                   "client_choice": "#/components/schemas/ClientChoiceCard",
+                  "explain_drift": "#/components/schemas/DriftCard",
+                  "propose_trade_lines": "#/components/schemas/TradeLinesCard",
+                  "suggest_research_tilt": "#/components/schemas/TiltCard",
                   "who_needs_attention": "#/components/schemas/AttentionCard"
                 }
               }

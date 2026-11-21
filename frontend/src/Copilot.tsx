@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { api } from "./api/client";
 import type { components } from "./api/schema";
 import { usePublishScreen, usePublishedScreens, type Published, type Screen } from "./copilotScreen";
+import { DriftCardView, RiskCardView, SuitabilityCardView, TiltCardView, TradeLinesCardView } from "./CopilotCards";
 import { ScoreBreakdown } from "./QueuePage";
 import { CitationChip, Icon, LABEL_TONE, Pill, ScoreDial } from "./ui";
 
@@ -403,13 +404,24 @@ function TurnView({
   return (
     <li className="space-y-1.5">
       <p className="ml-auto w-fit max-w-[90%] rounded-2xl bg-brand/10 px-3 py-1.5">{turn.question}</p>
-      {(turn.cards ?? []).map((card, n) =>
-        card.kind === "who_needs_attention" ? (
-          <AttentionCardView key={n} card={card} onSend={onFollowUp} busy={busy} />
-        ) : (
-          <ClientChoiceCardView key={n} card={card} onSend={onFollowUp} busy={busy} />
-        ),
-      )}
+      {(turn.cards ?? []).map((card, n) => {
+        switch (card.kind) {
+          case "who_needs_attention":
+            return <AttentionCardView key={n} card={card} onSend={onFollowUp} busy={busy} />;
+          case "client_choice":
+            return <ClientChoiceCardView key={n} card={card} onSend={onFollowUp} busy={busy} />;
+          case "explain_drift":
+            return <DriftCardView key={n} card={card} />;
+          case "check_risk":
+            return <RiskCardView key={n} card={card} />;
+          case "check_suitability":
+            return <SuitabilityCardView key={n} card={card} />;
+          case "suggest_research_tilt":
+            return <TiltCardView key={n} card={card} />;
+          case "propose_trade_lines":
+            return <TradeLinesCardView key={n} card={card} />;
+        }
+      })}
       {turn.outcome === "answered" && turn.answer && (
         <div className="space-y-1.5">
           <AnswerMarkdown text={turn.answer.markdown} />

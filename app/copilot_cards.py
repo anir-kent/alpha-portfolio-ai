@@ -8,7 +8,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field
 
-from app.routers.analysis import Queue, QueueRow
+from app.config_service import Band
+from app.routers.analysis import ClassDriftOut, ComponentOut, Queue, QueueRow
+from app.routers.portfolios import SuitabilityOut
+from app.routers.recommendations import PostTradeSuitability, TiltOut, TradeLineOut
 
 
 class AttentionCard(BaseModel):
@@ -35,7 +38,91 @@ class ClientChoiceCard(BaseModel):
     candidates: list[ClientCandidate]  # by Client id
 
 
-ResultCard = Annotated[AttentionCard | ClientChoiceCard, Field(discriminator="kind")]
+class DriftCard(BaseModel):
+    """Explain drift: the Focused Client's Asset-Class Drift and Portfolio Drift against the Tolerance Band, as the
+    Portfolio endpoint serves them for the current Analysis Run."""
+
+    kind: Literal["explain_drift"] = "explain_drift"
+    client_id: str
+    run_id: int
+    as_of: str
+    portfolio_drift_pp: float
+    tolerance_band: Band
+    asset_classes: list[ClassDriftOut]
+    link: str  # the Portfolio screen
+
+
+class RiskCard(BaseModel):
+    """Check risk: the risk component of the Client's priority, with its score and label, as the Queue serves them."""
+
+    kind: Literal["check_risk"] = "check_risk"
+    client_id: str
+    run_id: int
+    as_of: str | None
+    risk_profile: str
+    score: float
+    label: str
+    risk: ComponentOut
+    link: str
+
+
+class SuitabilityCard(BaseModel):
+    """Check suitability: each Suitability Rule's result for the Portfolio, and for its Recommendation post-trade."""
+
+    kind: Literal["check_suitability"] = "check_suitability"
+    client_id: str
+    run_id: int
+    portfolio: SuitabilityOut
+    recommendation_id: int | None  # None: no Recommendation, so nothing post-trade
+    post_trade: PostTradeSuitability | None
+    link: str
+
+
+class TiltInsight(BaseModel):
+    """An approved Insight behind a Research Tilt, with its Report passage."""
+
+    id: int
+    report_id: str
+    page: int
+    subject_kind: str
+    subject: str
+    direction: str
+    confidence: str
+    passage: str
+
+
+class TiltCard(BaseModel):
+    """Suggest Research Tilt: the Recommendation's Research Tilt, with the approved Insights and Report passages behind it."""
+
+    kind: Literal["suggest_research_tilt"] = "suggest_research_tilt"
+    client_id: str
+    recommendation_id: int
+    version: int
+    tilt: TiltOut
+    insights: list[TiltInsight]  # empty for a role that may not read Insights
+    link: str
+
+
+class TradeLinesCard(BaseModel):
+    """Propose Trade Lines: the Recommendation's Trade Lines and the post-trade weights."""
+
+    kind: Literal["propose_trade_lines"] = "propose_trade_lines"
+    client_id: str
+    recommendation_id: int
+    version: int
+    status: str
+    run_id: int
+    total_value: float
+    turnover_pct: float
+    trade_lines: list[TradeLineOut]
+    post_trade_drift: list[ClassDriftOut]
+    link: str
+
+
+ResultCard = Annotated[
+    AttentionCard | ClientChoiceCard | DriftCard | RiskCard | SuitabilityCard | TiltCard | TradeLinesCard,
+    Field(discriminator="kind"),
+]
 
 
 def attention_card(queue: Queue, top: int) -> AttentionCard:
