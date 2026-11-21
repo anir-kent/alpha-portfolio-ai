@@ -136,7 +136,8 @@ Every LLM call is live. `get_chat_model(settings)` in `app/chat_model.py` is the
 ## Tests and checks
 
 ```bash
-uv run pytest                           # the whole suite, offline, on fake chat models
+uv run pytest -n auto                   # the whole suite, offline, on fake chat models, one worker per CPU core
+uv run pytest tests/test_copilot_graph.py  # while working: just the files the change touches
 uv run ruff check && uv run ruff format --check && uv run mypy
 cd frontend && npm run lint && npm run format:check && npm run typecheck
 uv run python -m scripts.architecture_doc check       # the architecture document; --no-mermaid without Node
