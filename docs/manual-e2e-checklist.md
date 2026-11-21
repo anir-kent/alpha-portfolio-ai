@@ -82,12 +82,28 @@ One story, four beats: the Assistant gathers its own context, shows how it answe
 - [ ] On C003 with an approved Insight, "Suggest a Research Tilt" shows the tilt entries (proposed and allowed pp) and the approved Insights' Report passages; with none approved the Answer says a Research Analyst has to approve one, and with no Focused Client the Copilot asks which Client
 - [ ] The turn ends with pills of two kinds: Suggested Questions (teal, spark icon) and Suggested Functions (blue, chevron icon), each announced by kind to a screen reader; clicking either sends its text as the next message
 - [ ] On a fresh database with no Analysis Run, the same Question gets no card: the Answer says there is no Analysis Run yet and suggests running one, and "How I answered" shows `who_needs_attention · refused: no_current_run`
-- [ ] As research_analyst, compliance_officer or auditor, the drawer answers Questions as before and never offers a Suggested Function; as auditor, an advisor turn's LLM Exchange lists `who_needs_attention` among the tools, and a compliance_officer turn's does not
+- [ ] As research_analyst, compliance_officer or auditor, the drawer answers Questions as before, never offers a Suggested Function, and no Copilot Function can be reached by asking (asking "run the analysis" gets no "Approval needed" card); as auditor, an advisor turn's LLM Exchange lists `who_needs_attention` among the tools, and a compliance_officer turn's does not
 - [ ] On the attention card, click "Focus on <Client>" for a Client: the chip "Focused on <name> <id>" appears at the top of the chat, and "How I answered" shows `focus_client · Focused Client: <id>`. The Answer refers to the Client by id only
 - [ ] Type "focus on <a first name that several Clients share>": a "Which Client do you mean?" card lists them by name, the chip is unchanged, and clicking one focuses it. "focus on Nobody" gets a plain "no such Client" Answer
 - [ ] Open the Queue, then the drawer: the chip still shows the same Client. Open `/portfolios/C005` and the chip shows C005, and the next turn's workflow state carries C005. Clear the chip there: it stays cleared on later turns on C005, until you ask from another screen and come back
 - [ ] Click the chip's clear button: the turn clears the Focused Client and the chip goes away. With none, "show the Portfolio" gets an Answer asking which Client (or the model focuses one): "How I answered" shows `look_up_portfolio · refused: no_focused_client`
 - [ ] After logout and a fresh login, there is no chip
+
+## Copilot demo script (Advisor, live model, about 8 minutes)
+
+The scripted version of this Conversation is `tests/test_copilot_demo_conversation.py` (same Client C002, fake model). Rehearse it here on the live model, on a fresh database (`rm -f data/app.db`, then the seeders) so there is no Analysis Run yet. The graph behind it is drawn in `docs/architecture/05-building-block-view.md` (Copilot graph); the model's tool choice is also checked by the workflow cases of the Assistant eval (`uv run python -m tests.fixtures.assistant_eval`).
+
+- [ ] Log in as advisor: the page is `/copilot`, with the landing pills of Suggested Questions and Suggested Functions
+- [ ] Ask "Who should I call today?". With no Analysis Run, the model reaches for Run Analysis first: an "Approval needed" card reads "Start an Analysis Run over 25 Portfolios" with Approve and Reject, and nothing has started (no pill on `/queue`, no `analysis_run_started` on `/audit`)
+- [ ] Reload the page: the same "Approval needed" card is still there. Click Reject: the Answer says no run was started and no run exists. Ask again and click Approve
+- [ ] After Approve, an "Analysis Run progress" card appears in the turn and its Run Steps tick through (Load inputs, Score Portfolios `n/25`, Record run, the two narrative steps) like the Run Analysis modal. Then the turn carries on by itself: the Answer continues, and a "Who needs attention now" card matching the top of `/queue` may follow
+- [ ] While the run is going, typing a new message is refused ("still running"); once the turn has ended it is accepted
+- [ ] Ask "Who needs attention now?": the "Who needs attention now" card lists the top Clients. Click "Focus on <Client>" on one, or type "focus on C002": the chip "Focused on <name> C002" appears
+- [ ] Ask "What should we trade?": the Trade Lines card shows C002's lines, post-trade drift and turnover, matching its Recommendation on `/portfolios/C002`
+- [ ] Ask "Write the advisor memo": a second "Approval needed" card reads "Write a new advisor memo for <name>, Recommendation v<n>". Approve: an "Advisor memo" card shows the new memo, the Recommendation's version is unchanged and the earlier memo is kept on the Portfolio screen
+- [ ] On `/audit` (as auditor), the Conversation's writes are Audit Events naming the advisor and the `copilot` channel: `assistant.approved` for each Approve, `analysis_run_started` and `memo_generated`; "Verify chain" is OK
+- [ ] Ask "Show me the Trade Lines" with no Focused Client (clear the chip first): the model focuses one or asks which Client, and never invents a Client
+- [ ] Ask "Should I sell the Apple shares?": the Out-of-Scope Refusal, no card, no Suggested Function that acts
 
 ## Assistant (Portfolio screen)
 

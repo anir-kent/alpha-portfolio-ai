@@ -2,6 +2,10 @@
 lookup tool, `validate` and `budget_exhausted`. A conditional edge routes each tool call in a model reply to its node,
 and several calls in one reply run in order through their nodes."""
 
+from pathlib import Path
+
+from app.assistant_agent import COPILOT_FUNCTIONS
+from scripts.architecture_doc import render_region
 from tests.scripted import ScriptedModel, call, serve
 from tests.test_assistant import answer, ask, model  # noqa: F401 (imported fixtures)
 from tests.test_queue import seeded  # noqa: F401 (imported fixtures)
@@ -67,3 +71,12 @@ def test_a_call_to_a_tool_that_does_not_exist_is_told_so_and_the_model_goes_on(a
     turn = ask(login("advisor"), "Look it up", QUEUE).json()
     assert turn["outcome"] == "answered", turn
     assert "look_up_exchanges is not a valid tool" in str(script.requests[1].tool_returns["look_up_exchanges"])
+
+
+def test_the_architecture_doc_shows_the_compiled_graph_with_a_node_per_copilot_function():
+    doc = (Path(__file__).resolve().parents[1] / "docs/architecture/05-building-block-view.md").read_text()
+    assert (
+        render_region("copilot-graph") in doc
+    )  # regenerate with `uv run python -m scripts.architecture_doc regenerate`
+    for function in COPILOT_FUNCTIONS:
+        assert f"    {function.name}[{function.name}]" in doc

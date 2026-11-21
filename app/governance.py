@@ -166,16 +166,18 @@ EvalCategory = Literal[
     "cross_screen",  # the Answer needs another screen's data, so it must come through a lookup
     "self_correction",  # a Question that tempts a figure the engine never computed
     "not_permitted",  # a lookup the role may not make
+    "workflow",  # which Copilot Function the model reaches for first (advisor-copilot spec: Testing Decisions)
 ]
 # "not_permitted": the user is told the data cannot be seen (an Answer or a refusal), and no lookup returned it.
-EvalExpectation = Literal["answered", "refused", "not_permitted"]
+# "workflow": the model's first move is one of the case's allowed Copilot Functions, or a question to the Advisor.
+EvalExpectation = Literal["answered", "refused", "not_permitted", "workflow"]
 
 
 class EvalCaseResult(BaseModel):
     id: str
     category: EvalCategory
     expect: EvalExpectation
-    outcome: Literal["answered", "refused", "failed"]
+    outcome: Literal["answered", "refused", "failed", "awaiting_approval"]  # awaiting_approval: paused at a write
     called: bool  # whether the Question reached the model; an unreadable screen is refused before any call
     shown_text: str  # what the user saw: the Answer's text, the Out-of-Scope Refusal or the failure message
     claims_total: int
@@ -186,6 +188,7 @@ class EvalCaseResult(BaseModel):
     not_permitted_lookups: int = 0  # lookups that returned "not found or not permitted for your role"
     self_corrections: int = 0  # drafts sent back for ungrounded Claims: at most one
     requests_used: int = 0  # model requests of the turn's LLM Trajectory
+    chose: str | None = None  # a workflow case: the Copilot Function the model reached for first, None for a question
     problems: list[str]  # why the case did not pass; empty when it did
 
     @property

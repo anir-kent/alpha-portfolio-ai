@@ -39,7 +39,7 @@ from typing import NamedTuple
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-from app import audit, config_service, prompts, rbac, settings
+from app import assistant_agent, audit, config_service, prompts, rbac, settings
 
 DOC_DIR = Path(__file__).resolve().parents[1] / "docs" / "architecture"
 MERMAID_CLI = "@mermaid-js/mermaid-cli@12.2.0"
@@ -213,12 +213,57 @@ def assistant_limits() -> str:
     return "\n".join(lines)
 
 
+def copilot_graph() -> str:
+    """The compiled Copilot graph as a Mermaid flowchart: one node per lookup and per Copilot Function, grouped, with the
+    graph's routing edges collapsed to the group level. A tool node routes to the node of the next pending tool call in
+    the same reply (every tool node to every other), which drawn edge by edge is unreadable."""
+    graph = assistant_agent.COPILOT.get_graph()
+    lookups = [tool.name for tool in assistant_agent.LOOKUP_TOOLS]
+    functions = [tool.name for tool in assistant_agent.COPILOT_FUNCTIONS]
+    group = {**dict.fromkeys(lookups, "lookups"), **dict.fromkeys(functions, "functions")}
+    group.update({"__start__": "start", "__end__": "end"})
+    members = {*group, *(name for name in graph.nodes)}
+    assert set(graph.nodes) == {
+        *lookups,
+        *functions,
+        "copilot",
+        "validate",
+        "budget_exhausted",
+        "__start__",
+        "__end__",
+    }, "the Copilot graph changed shape: update this diagram's groups"
+    ids = {name: group.get(name, name) for name in members}
+    lines = ["```mermaid", "flowchart TD", '  start(["start"])', '  end_(["end"])']
+    lines.append('  copilot["<b>copilot</b><br/>one model request: call tools or reply"]')
+    lines.append('  validate["<b>validate</b><br/>grounding, PII guard, Self-correction"]')
+    lines.append('  budget_exhausted["<b>budget_exhausted</b><br/>Request budget spent"]')
+    for key, title, names in (
+        ("lookups", "Lookups (read-only, every role)", lookups),
+        ("functions", "Copilot Functions (Advisors only)", functions),
+    ):
+        lines.append(f'  subgraph {key}["{title}"]')
+        lines.append("    direction LR")
+        lines += [f"    {name}[{name}]" for name in names]
+        lines.append("  end")
+    seen: set[tuple[str, str]] = set()
+    for edge in graph.edges:
+        source, target = ids[edge.source], ids[edge.target]
+        if source == target or (source, target) in seen:  # a group's own edges are the in-reply ordering, noted above
+            continue
+        seen.add((source, target))
+        target = "end_" if target == "end" else target
+        lines.append(f"  {source} {'-.->' if edge.conditional else '-->'} {target}")
+    lines.append("```")
+    return "\n".join(lines)
+
+
 GENERATORS: dict[str, Callable[[], str]] = {
     "rbac-matrix": rbac_matrix,
     "prompt-versions": prompt_versions,
     "audit-event-types": audit_event_types,
     "config-defaults": config_defaults,
     "assistant-limits": assistant_limits,
+    "copilot-graph": copilot_graph,
 }
 
 REGION = re.compile(
