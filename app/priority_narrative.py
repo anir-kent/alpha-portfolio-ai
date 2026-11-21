@@ -87,9 +87,13 @@ def _scored_event_id(db: Session, run_id: int, client_id: str) -> int | None:
     return next((e.id for e in events if json.loads(e.payload_json).get("run_id") == run_id), None)
 
 
-def generate(db: Session, llm: LlmClient, result: PriorityResultRow, market: MarketData) -> PriorityNarrativeRow | None:
-    """None (and no LLM call) when no approved Insight is relevant to the Portfolio's holdings."""
+def generate(
+    db: Session, llm: LlmClient, result: PriorityResultRow, market: MarketData, channel: str | None = None
+) -> PriorityNarrativeRow | None:
+    """None (and no LLM call) when no approved Insight is relevant to the Portfolio's holdings. The event's payload names
+    the `channel` that asked for the run, when one is given (the Copilot)."""
     now = audit.format_ts(datetime.now(UTC))
+    via = {"channel": channel} if channel else {}
     scope = dict(portfolio_id=result.client_id, client_id=result.client_id)
     sector_pct = portfolio_view.sector_pct(portfolio_view.holdings(db, market, result.client_id), market)
     insights = relevant_insights(sector_pct, reports.approved_insights(db))
@@ -123,6 +127,7 @@ def generate(db: Session, llm: LlmClient, result: PriorityResultRow, market: Mar
                 "status": "failed",
                 "error": row.error,
                 "insight_ids": offered,
+                **via,
                 **exchange_ref(e if isinstance(e, LlmError) else response),
             },
             parents=parents,
@@ -159,6 +164,7 @@ def generate(db: Session, llm: LlmClient, result: PriorityResultRow, market: Mar
             "check_id": check_id,
             "summary": grounding.summarise(results),
             "insight_ids": offered,
+            **via,
             **exchange_ref(response),
         },
         parents=parents,
@@ -167,12 +173,12 @@ def generate(db: Session, llm: LlmClient, result: PriorityResultRow, market: Mar
     return row
 
 
-def generate_for_run(db: Session, llm: LlmClient, run_id: int, market: MarketData) -> int:
+def generate_for_run(db: Session, llm: LlmClient, run_id: int, market: MarketData, channel: str | None = None) -> int:
     """A narrative for each of the run's Portfolios with relevant approved research. Returns how many failed."""
     failed = 0
     for result in db.scalars(
         select(PriorityResultRow).where(PriorityResultRow.run_id == run_id).order_by(PriorityResultRow.client_id)
     ).all():
-        row = generate(db, llm, result, market)
+        row = generate(db, llm, result, market, channel)
         failed += row is not None and row.status == "failed"
     return failed

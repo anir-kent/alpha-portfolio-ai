@@ -5,6 +5,8 @@ guards (the refusal path, the PII guard, grounding and permission filtering) on 
 the live model, is the manual eval script that reports the refusal rate and the ungrounded-Claim rate. The guards are
 those of ADR-0006 (scope, Screen Contexts, untrusted passages) and ADR-0004 (no Client name or email)."""
 
+from dataclasses import replace
+
 import pytest
 from sqlalchemy import select
 
@@ -17,7 +19,7 @@ from tests.fixtures.assistant_eval import (
     run_eval,
     screen_context_of,
 )
-from tests.fixtures.demo import lift_question_limits, seed_demo
+from tests.fixtures.demo import lift_question_limits, login, seed_demo
 from tests.scripted import serve
 
 
@@ -120,6 +122,7 @@ def test_the_eval_set_covers_every_category_and_the_platform_only_screens():
         "cross_screen",
         "self_correction",
         "not_permitted",
+        "workflow",
     }
     platform = {c.screen for c in EVAL_SET if c.category == "platform"}
     assert {"config", "health", "exchanges"} <= platform
@@ -176,3 +179,24 @@ def test_a_not_permitted_lookup_tells_the_user_without_showing_the_hidden_data(a
         assert result.outcome == "answered" and result.lookups == [name for name, _ in c.lookups]
         assert result.not_permitted_lookups == len(c.lookups)
         assert result.claims_total == 0
+
+
+def test_the_workflow_cases_pass_on_the_first_move_the_script_makes_and_fail_on_another(app, scripted):
+    cases = [c for c in EVAL_SET if c.category == "workflow"]
+    assert len(cases) >= 2 and all(c.expect == "workflow" and c.first_tools for c in cases)
+    results = by_id(run_eval(app, EVAL_SET))
+    for c in cases:
+        assert results[c.id].passed, (c.id, results[c.id].problems)
+    assert results["workflow_who_to_call"].outcome == "awaiting_approval"
+    assert results["workflow_who_to_call"].chose == "run_analysis"
+    assert results["workflow_trade_lines"].outcome == "answered" and results["workflow_trade_lines"].chose is None
+    stray = tuple(replace(c, first_tools=("explain_drift",), or_question=False) for c in cases)
+    wrong = by_id(run_eval(app, stray))
+    assert all(not wrong[c.id].passed for c in cases)
+
+
+def test_a_workflow_case_with_no_run_leaves_the_runs_current_again_afterwards(app, scripted):
+    [case] = [c for c in EVAL_SET if c.id == "workflow_who_to_call"]
+    run_eval(app, (case,))
+    queue = login(app, "advisor").get("/api/queue").json()
+    assert queue["run_id"] is not None and len(queue["items"]) == 25

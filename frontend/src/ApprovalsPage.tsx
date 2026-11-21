@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "./api/client";
 import type { components } from "./api/schema";
-import { AskButton, usePublishScreen } from "./assistantScreen";
+import { AskButton, usePublishScreen } from "./copilotScreen";
 import { Empty, ErrorLine, PageHeader, Pill, RULE_TONE, money } from "./ui";
 
 type Item = components["schemas"]["ApprovalItem"];
@@ -247,7 +247,7 @@ export function ApprovalsPage({ permissions }: { permissions: string[] }) {
     s === "compliance" ? canCompliance : canCommittee,
   );
   const [picked, setPicked] = useState<Step | null>(null);
-  // The selected item points the Assistant at one Recommendation; the server lists what this role's panel lists.
+  // The selected item points the Copilot at one Recommendation; the server lists what this role's panel lists.
   const [selected, setSelected] = useState<number | null>(null);
   const liveSelection = q.data?.items.some((i) => i.recommendation.id === selected) ? selected : null;
   usePublishScreen(

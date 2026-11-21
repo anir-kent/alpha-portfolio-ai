@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment } from "react";
 import { api } from "./api/client";
 import type { components } from "./api/schema";
-import { usePublishScreen } from "./assistantScreen";
+import { usePublishScreen } from "./copilotScreen";
 import { Empty, ErrorLine, Icon, PageHeader, Panel, Pill, ScoreDial } from "./ui";
 
 const pct = (v: number | null) => (v === null ? "n/a" : `${(v * 100).toFixed(1)}%`);
@@ -189,7 +189,7 @@ export function GovernancePage({ canRunFixtures }: { canRunFixtures: boolean }) 
           <Kpi
             label="Turns using lookups"
             value={ch.lookup_share === null ? "—" : `${Math.round(ch.lookup_share * 100)}%`}
-            sub={`${ch.assistant_turns_with_lookups} of ${ch.assistant_turns} Assistant turns`}
+            sub={`${ch.assistant_turns_with_lookups} of ${ch.assistant_turns} Copilot turns`}
           />
         </div>
       </Panel>
@@ -306,8 +306,8 @@ function AssistantPanel({ assistant }: { assistant: AssistantCard }) {
   const stale = latest !== null && latest.prompt_version !== assistant.prompt_version;
   return (
     <Panel
-      title="Assistant"
-      label="Assistant"
+      title="Copilot"
+      label="Copilot"
       flush
       aside={
         <Pill tone="ai">

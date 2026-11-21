@@ -105,11 +105,15 @@ class _Capture:
         view._db = db
         return view
 
-    def trajectory(self) -> Self:
+    def trajectory(self, *, continuing: tuple[str, int] | None = None) -> Self:
         """A view whose calls form one new LLM Trajectory: they share its id and take positions 0, 1, 2… in call order,
-        failed calls included."""
+        failed calls included. `continuing` is a Trajectory's id and its Exchange count, to carry on a paused turn's
+        Trajectory from the next position."""
         view = copy.copy(self)
-        view._trajectory = _Trajectory()
+        if continuing is None:
+            view._trajectory = _Trajectory()
+        else:
+            view._trajectory = _Trajectory(id=continuing[0], positions=itertools.count(continuing[1]))
         return view
 
     def persist(

@@ -65,4 +65,12 @@ PERMISSIONS: dict[str, frozenset[str]] = {
 # Every role may ask the Assistant; what it sees is still filtered by the role's other permissions (sme-assistant spec).
 PERMISSIONS = {role: perms | {"assistant:use"} for role, perms in PERMISSIONS.items()}
 
+# Copilot Functions are bound for Advisors only: other roles keep Questions and Answers (advisor-copilot spec: Tools).
+PERMISSIONS["advisor"] = PERMISSIONS["advisor"] | {"copilot:act"}
+
 assert set(PERMISSIONS) == set(ROLES)
+
+
+def can_read_client_names(user) -> bool:
+    """Whether the user's role may read Client names and emails (`client:pii`); other roles see them masked."""
+    return "client:pii" in PERMISSIONS[user.role]

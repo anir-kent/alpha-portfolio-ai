@@ -13,7 +13,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-import cohere
 import tiktoken
 from docling.chunking import HybridChunker
 from docling.datamodel.base_models import InputFormat
@@ -24,17 +23,15 @@ from docling_core.transforms.chunker.tokenizer.base import BaseTokenizer
 from docling_core.transforms.chunker.tokenizer.openai import OpenAITokenizer
 from docling_core.transforms.serializer.markdown import MarkdownTableSerializer
 from docling_core.types.doc import DoclingDocument
-from langchain_cohere import CohereRerank
 from langchain_core.documents import BaseDocumentCompressor, Document
 from langchain_core.embeddings import Embeddings
 from langchain_core.vectorstores import InMemoryVectorStore, VectorStore
 from langchain_docling import DoclingLoader
 from langchain_docling.loader import BaseMetaExtractor, ExportType
-from langchain_openai import OpenAIEmbeddings
-from pydantic import SecretStr
 from pypdf import PdfReader
 from tiktoken.model import encoding_name_for_model
 
+from app.chat_model import get_embeddings, get_reranker
 from app.settings import Settings
 
 MAX_PAGES = 50
@@ -299,36 +296,6 @@ def chunk_documents(report_id: str, chunks: list[ReportChunk]) -> list[Document]
         )
         for c in chunks
     ]
-
-
-def get_embeddings(settings: Settings) -> Embeddings:
-    """Embeddings through the OpenAI-compatible endpoint the chat model uses. SDK retries are off, as for the chat model."""
-    return OpenAIEmbeddings(
-        model=settings.embedding_model,
-        openai_api_key=SecretStr(settings.llm_api_key),
-        openai_api_base=settings.llm_base_url,
-        check_embedding_ctx_length=False,  # a gateway's models are not tiktoken-known: send the text as is
-        max_retries=0,
-    )
-
-
-class NoRetryClientV2(cohere.ClientV2):
-    """The Cohere client with SDK retries off: its default is two retries per request, hidden from the audit trail (the
-    same rule as the chat model's `max_retries=0`, ADR-0011). A failed rerank fails the extraction."""
-
-    def rerank(self, *, request_options: Any = None, **kwargs: Any) -> Any:
-        return super().rerank(request_options={**(request_options or {}), "max_retries": 0}, **kwargs)
-
-
-def get_reranker(settings: Settings) -> BaseDocumentCompressor:
-    """Cohere's cross-encoder, keeping `rerank_top_n` Chunks per query. Raises `RuntimeError` when no key is set."""
-    if not settings.cohere_api_key:
-        raise RuntimeError("APP_COHERE_API_KEY must be set to rerank Chunks")
-    return CohereRerank(
-        model=settings.rerank_model,
-        top_n=settings.rerank_top_n,
-        client=NoRetryClientV2(settings.cohere_api_key, client_name="langchain:partner"),
-    )
 
 
 def get_vector_store(settings: Settings, embeddings: Embeddings | None = None) -> VectorStore:

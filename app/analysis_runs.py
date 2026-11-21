@@ -9,6 +9,7 @@ are saved on the run row.
 import json
 import logging
 import threading
+import time
 from datetime import UTC, datetime
 from typing import Literal
 
@@ -206,8 +207,11 @@ class AnalysisRuns:
         self.registry = registry or ProgressRegistry()
         self._start_lock = threading.Lock()
 
-    def start(self, market: MarketData, actor: audit.Actor, llm: LlmClient | None) -> tuple[RunSnapshot, bool]:
-        """Start a run and return (its snapshot, True); with a run already in flight, return (that run's snapshot, False)."""
+    def start(
+        self, market: MarketData, actor: audit.Actor, llm: LlmClient | None, channel: str | None = None
+    ) -> tuple[RunSnapshot, bool]:
+        """Start a run and return (its snapshot, True); with a run already in flight, return (that run's snapshot, False).
+        The run's Audit Events name the `channel` that asked for it, when one is given (the Copilot)."""
         with self._start_lock:
             current = self.registry.in_flight()
             if current is not None:
@@ -219,7 +223,7 @@ class AnalysisRuns:
             try:
                 threading.Thread(
                     target=self._run,
-                    args=(run.id, reporter, market, actor, llm),
+                    args=(run.id, reporter, market, actor, llm, channel),
                     name=f"analysis-run-{run.id}",
                     daemon=True,
                 ).start()
@@ -230,6 +234,19 @@ class AnalysisRuns:
 
     def in_flight(self) -> RunSnapshot | None:
         return self.registry.in_flight()
+
+    def wait(self, run_id: int, poll_seconds: float = 0.05) -> RunSnapshot:
+        """Blocks until the run has an outcome, then returns its final snapshot: from the registry, or from the run row
+        once the registry holds a later run (it keeps only the last finished one). A run always ends: whatever stops it
+        leaves flight (`_run`)."""
+        while True:
+            with self._session_factory() as db:
+                latest = self.latest(db, run_id)
+            if latest is None:
+                raise LookupError(f"Analysis Run {run_id} does not exist")
+            if latest[0].outcome is not None:
+                return latest[0]
+            time.sleep(poll_seconds)
 
     def snapshot(self, db: Session, run_id: int) -> RunSnapshot | None:
         latest = self.latest(db, run_id)
@@ -251,10 +268,11 @@ class AnalysisRuns:
         market: MarketData,
         actor: audit.Actor,
         llm: LlmClient | None,
+        channel: str | None,
     ) -> None:
         try:
             with self._session_factory() as db:
-                run_analysis(db, market, actor, llm, reporter=reporter, run_id=run_id)
+                run_analysis(db, market, actor, llm, reporter=reporter, run_id=run_id, channel=channel)
         except Exception:
             # The traceback goes to the log, keyed by run id; the snapshot only carries the failed step's fixed message.
             log.exception("Analysis Run %s: %s failed", run_id, reporter.failed_step_label() or "the run")

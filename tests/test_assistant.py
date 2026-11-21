@@ -24,7 +24,7 @@ from tests.test_recommendations import decide
 from tests.test_recommendations import rec as rec_of
 from tests.uploads import upload
 
-ASK = "/api/assistant/questions"
+ASK = "/api/copilot/questions"
 REFUSAL_START = "I can only help with questions about this platform"
 
 
@@ -77,7 +77,7 @@ def test_an_advisor_asks_on_the_portfolio_screen_and_gets_a_markdown_answer(logi
     assert turn["answer"]["follow_up_questions"] == ["Which Restriction applies?"]
     assert isinstance(turn["exchange_id"], int) and len(turn["exchange_hash"]) == 64
     (request,) = model.requests
-    assert request.prompt_version == "assistant_answer@v5"
+    assert request.prompt_version == "assistant_answer@v7"
     assert "Which asset class drives the drift?" in request.user_prompt
 
 
@@ -93,7 +93,13 @@ def test_the_reply_schema_the_model_is_given_admits_only_citations_the_platform_
 
     def reply(citation: dict) -> dict:
         claim = {"text": "Equity is 60.0%.", "asset": None, "citations": [citation]}
-        return {"in_scope": True, "answer_markdown": "x", "claims": [claim], "follow_up_questions": []}
+        return {
+            "in_scope": True,
+            "answer_markdown": "x",
+            "claims": [claim],
+            "follow_up_questions": [],
+            "suggested_functions": [],
+        }
 
     for readable in (
         {"kind": "engine", "figure": "drift.equity.actual_pct"},
@@ -144,6 +150,7 @@ def test_the_system_text_holds_the_scope_policy_and_the_read_only_rule(login, mo
         "answer_markdown",
         "claims",
         "follow_up_questions",
+        "suggested_functions",
     }
 
 
@@ -201,7 +208,7 @@ def test_an_answered_turn_writes_an_audit_event_anchoring_its_exchange_and_the_c
     assert event["seq"] == 1 and len(event["screen_context_hash"]) == 64
     auditor = login("auditor")
     ex = auditor.get(f"/api/llm/exchanges/{turn['exchange_id']}").json()
-    assert ex["task"] == "assistant_answer" and ex["prompt_version"] == "assistant_answer@v5"
+    assert ex["task"] == "assistant_answer" and ex["prompt_version"] == "assistant_answer@v7"
     verdict = auditor.get("/api/audit/verify").json()
     assert verdict["valid"] and verdict["exchanges_checked"] >= 1
 
@@ -255,7 +262,7 @@ def test_refusing_an_unreadable_portfolio_is_audited_without_an_exchange(app, lo
     assert login("auditor").get("/api/audit/verify").json()["valid"]
 
 
-CONVERSATION = "/api/assistant/conversation"
+CONVERSATION = "/api/copilot/conversation"
 
 
 def test_reading_the_conversation_before_the_first_question_is_204(login, model):
@@ -532,7 +539,7 @@ def test_a_refused_turn_is_not_grounding_checked_even_if_the_model_sent_claims(a
 
 # --- failure, retry and the PII guard ---------------------------------------------------------------------------
 
-FAILED = "The Assistant couldn't answer, try again."
+FAILED = "The Copilot couldn't answer, try again."
 SECRET = "upstream 503 from gw-internal.example: key sk-live-123"
 
 
@@ -1103,7 +1110,7 @@ def test_a_selected_audit_event_outside_the_screens_search_gets_the_refusal(logi
 
 
 def turn_count(c):
-    r = c.get("/api/assistant/conversation")
+    r = c.get("/api/copilot/conversation")
     return 0 if r.status_code == 204 else len(r.json()["turns"])
 
 

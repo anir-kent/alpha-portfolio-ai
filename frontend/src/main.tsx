@@ -1,11 +1,11 @@
 import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { BrowserRouter, Navigate, NavLink, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Navigate, NavLink, Route, Routes, useLocation } from "react-router-dom";
 import { api } from "./api/client";
 import { ApprovalsPage } from "./ApprovalsPage";
-import { AssistantDrawer } from "./AssistantDrawer";
-import { AssistantScreenProvider } from "./assistantScreen";
+import { CopilotDrawer, CopilotPage } from "./Copilot";
+import { CopilotScreenProvider } from "./copilotScreen";
 import { AuditPage } from "./AuditPage";
 import { LineagePage } from "./LineagePage";
 import { ExchangesPage } from "./ExchangesPage";
@@ -301,8 +301,10 @@ function Shell({ username, role, permissions }: { username: string; role: string
     },
   });
   const canAsk = permissions.includes("assistant:use");
-  const [assistantOpen, setAssistantOpen] = useState(false);
-  const assistantTrigger = useRef<HTMLButtonElement>(null);
+  // The Copilot page is the chat itself, so it has no drawer; the drawer elsewhere continues the same Conversation.
+  const onCopilotPage = useLocation().pathname === "/copilot";
+  const [copilotOpen, setCopilotOpen] = useState(false);
+  const copilotTrigger = useRef<HTMLButtonElement>(null);
   return (
     <div className="flex min-h-screen">
       <Capsule username={username} role={role} permissions={permissions} onLogout={() => logout.mutate()} />
@@ -311,23 +313,31 @@ function Shell({ username, role, permissions }: { username: string; role: string
           <div className="min-w-0 flex-1">
             <StatusStrip permissions={permissions} />
           </div>
-          {canAsk && (
+          {canAsk && !onCopilotPage && (
             <button
               type="button"
-              ref={assistantTrigger}
+              ref={copilotTrigger}
               className="btn"
-              onClick={() => setAssistantOpen((o) => !o)}
-              aria-expanded={assistantOpen}
-              aria-controls="assistant-drawer"
+              onClick={() => setCopilotOpen((o) => !o)}
+              aria-expanded={copilotOpen}
+              aria-controls="copilot-drawer"
             >
               <Icon name="spark" />
-              Assistant
+              Copilot
             </button>
           )}
         </div>
         <main className="min-w-0 flex-1 px-1">
           <Routes>
-            {permissions.includes("queue:read") && <Route path="/queue" element={<QueuePage />} />}
+            {permissions.includes("copilot:act") && <Route path="/copilot" element={<CopilotPage />} />}
+            {permissions.includes("queue:read") && (
+              <Route
+                path="/queue"
+                element={
+                  <QueuePage canRun={permissions.includes("analysis:run") && !permissions.includes("copilot:act")} />
+                }
+              />
+            )}
             {permissions.includes("portfolio:read") && (
               <Route
                 path="/portfolios/:id"
@@ -380,11 +390,11 @@ function Shell({ username, role, permissions }: { username: string; role: string
       </div>
       {/* Kept mounted while closed, so its turns survive closing and reopening. */}
       {canAsk && (
-        <AssistantDrawer
-          open={assistantOpen}
+        <CopilotDrawer
+          open={copilotOpen && !onCopilotPage}
           onClose={() => {
-            setAssistantOpen(false);
-            assistantTrigger.current?.focus();
+            setCopilotOpen(false);
+            copilotTrigger.current?.focus();
           }}
         />
       )}
@@ -400,9 +410,9 @@ function App() {
   });
   if (me.isLoading) return null;
   return me.data ? (
-    <AssistantScreenProvider>
+    <CopilotScreenProvider>
       <Shell {...me.data} />
-    </AssistantScreenProvider>
+    </CopilotScreenProvider>
   ) : (
     <Login />
   );

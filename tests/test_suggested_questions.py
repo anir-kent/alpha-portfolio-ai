@@ -11,7 +11,7 @@ from tests.scripted import serve
 from tests.test_assistant import AnsweringModel, answer, ask, events, model, portfolio_screen  # noqa: F401  (fixture)
 from tests.test_queue import seeded  # noqa: F401  (fixture)
 
-SUGGESTED = "/api/assistant/suggested-questions"
+SUGGESTED = "/api/copilot/suggested-questions"
 
 
 def suggested(c, kind: str) -> list[str]:
@@ -69,8 +69,8 @@ def test_a_failed_suggested_question_gives_the_ordinary_failure_message(login, m
     advisor = login("advisor")
     (question, *_) = suggested(advisor, "portfolio")
     turn = ask(advisor, question, portfolio_screen("C001")).json()
-    assert turn["message"] == "The Assistant couldn't answer, try again."
-    assert advisor.get("/api/assistant/conversation").json()["turns"][0]["message"] == turn["message"]
+    assert turn["message"] == "The Copilot couldn't answer, try again."
+    assert advisor.get("/api/copilot/conversation").json()["turns"][0]["message"] == turn["message"]
 
 
 def _seeded_demo_prompts(directory) -> list[tuple[str, str, str]]:

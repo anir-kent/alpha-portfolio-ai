@@ -11,7 +11,7 @@ Run these before every commit. All must pass.
 | Python lint (PEP 8, Pyflakes, isort, bugbear, pyupgrade, simplify) | `uv run ruff check` (`--fix` applies the safe fixes) |
 | Python format (Black-compatible, 120 columns) | `uv run ruff format` (`--check` in CI) |
 | Python types | `uv run mypy` |
-| Python tests | `uv run pytest` |
+| Python tests | `uv run pytest -n auto` for the whole suite, in parallel (pytest-xdist); `uv run pytest tests/test_x.py` for the files a change touches |
 | Frontend lint (ESLint recommended, typescript-eslint recommended, React hooks) | `cd frontend && npm run lint` |
 | Frontend format (Prettier, 120 columns) | `cd frontend && npm run format` (`format:check` in CI) |
 | Frontend types | `cd frontend && npm run typecheck` |

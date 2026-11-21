@@ -10,7 +10,7 @@ See spec: Demo stories, Testing Decisions.
 
 **Blocked by:** 04, 05, 06
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] The scripted end-to-end Conversation test passes on the HTTP API seam and asserts the cards, interrupts and Audit Events at each step
 - [ ] The eval includes the workflow cases and still passes its existing Q&A cases

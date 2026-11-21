@@ -282,7 +282,7 @@ LOOKUPS = {
 
 
 def test_the_model_is_offered_every_lookup_but_the_exchanges_screen_and_the_system_text_describes_each(login, model):
-    ask(login("advisor"), "Why?", QUEUE)
+    ask(login("compliance_officer"), "Why?", APPROVALS)  # an Advisor is also offered Copilot Functions
     request = model.requests[0]
     assert {tool.name for tool in request.tools} == LOOKUPS
     assert [name for name in sorted(LOOKUPS) if name + "(" not in request.instructions] == []

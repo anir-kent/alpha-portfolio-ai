@@ -4,11 +4,12 @@ import { Icon } from "./ui";
 
 export type Screen = components["schemas"]["ScreenIdentity"];
 
-/** One Screen Context a screen offers the Assistant: its identity and how the drawer names it. */
+/** One Screen Context a screen offers the Copilot: its identity and how the drawer names it. */
 export type Published = { screen: Screen; label: string };
 
 // A page may offer several: the Portfolio screen offers the Portfolio and, inside it, its Recommendation.
 const ORDER: Record<Screen["kind"], number> = {
+  copilot: 0,
   queue: 0,
   portfolio: 1,
   recommendation: 2,
@@ -21,10 +22,10 @@ const ORDER: Record<Screen["kind"], number> = {
 };
 
 type Registry = { published: Published[]; publish: (key: string, p: Published | null) => void };
-const AssistantScreenContext = createContext<Registry>({ published: [], publish: () => {} });
+const CopilotScreenContext = createContext<Registry>({ published: [], publish: () => {} });
 
-/** Holds what the screens on display publish to the Assistant drawer. Lives in the app shell. */
-export function AssistantScreenProvider({ children }: { children: ReactNode }) {
+/** Holds what the screens on display publish to the Copilot drawer. Lives in the app shell. */
+export function CopilotScreenProvider({ children }: { children: ReactNode }) {
   const [byKey, setByKey] = useState<Record<string, Published>>({});
   const publish = useCallback((key: string, p: Published | null) => {
     setByKey((current) => {
@@ -43,12 +44,12 @@ export function AssistantScreenProvider({ children }: { children: ReactNode }) {
     }),
     [byKey, publish],
   );
-  return <AssistantScreenContext.Provider value={value}>{children}</AssistantScreenContext.Provider>;
+  return <CopilotScreenContext.Provider value={value}>{children}</CopilotScreenContext.Provider>;
 }
 
 /** Publishes this screen's identity (and selected item) to the drawer while mounted; null publishes nothing. */
 export function usePublishScreen(screen: Screen | null, label: string) {
-  const { publish } = useContext(AssistantScreenContext);
+  const { publish } = useContext(CopilotScreenContext);
   const kind = screen?.kind;
   const identity = screen ? JSON.stringify(screen) : null; // a stable dependency for an object rebuilt every render
   useEffect(() => {
@@ -60,17 +61,17 @@ export function usePublishScreen(screen: Screen | null, label: string) {
 
 /** Every Screen Context the screens on display offer, broadest first. */
 export function usePublishedScreens(): Published[] {
-  return useContext(AssistantScreenContext).published;
+  return useContext(CopilotScreenContext).published;
 }
 
-/** The spark toggle that points the Assistant at one item on a screen (a Queue row, a Trade Line, an Audit Event). */
+/** The spark toggle that points the Copilot at one item on a screen (a Queue row, a Trade Line, an Audit Event). */
 export function AskButton({ pressed, onToggle, what }: { pressed: boolean; onToggle: () => void; what: string }) {
   return (
     <button
       type="button"
       className="btn btn-ghost btn-sm"
       aria-pressed={pressed}
-      title={`Ask the Assistant about ${what}`}
+      title={`Ask the Copilot about ${what}`}
       onClick={onToggle}
     >
       <Icon name="spark" size={12} />

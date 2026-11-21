@@ -7,22 +7,24 @@ import { Icon, trapTab } from "./ui";
 
 export type RunSnapshot = components["schemas"]["RunSnapshot"];
 type Step = RunSnapshot["steps"][number];
+/** What the Run Steps list needs of a run: a snapshot, or the Copilot's saved card of a finished run. */
+export type RunView = Pick<RunSnapshot, "run_id" | "started_at" | "finished_at" | "outcome" | "steps">;
 
 const POLL_MS = 1000;
 const STREAM_RETRY_MS = 5000; // while polling, how often a successful poll may try the stream again
 const SUCCESS = new Set<RunSnapshot["outcome"]>(["completed", "completed_with_warnings"]);
 
 /** The scoring transaction committed: this run's results are current, whatever happened after. */
-const recorded = (snap: RunSnapshot) => snap.steps.find((s) => s.key === "record_run")?.outcome === "done";
+const recorded = (snap: RunView) => snap.steps.find((s) => s.key === "record_run")?.outcome === "done";
 
 /** The run ended and the Queue now shows it. An Interrupted run changes nothing, unless its results were recorded first. */
-const resultsCurrent = (snap: RunSnapshot) =>
+const resultsCurrent = (snap: RunView) =>
   SUCCESS.has(snap.outcome) || (snap.outcome === "interrupted" && recorded(snap));
 
 /** Server timestamps carry microseconds; Date wants milliseconds at most. */
 const ms = (ts: string) => Date.parse(ts.replace(/(\.\d{3})\d+/, "$1"));
 
-function duration(from: string, to: string | number) {
+export function duration(from: string, to: string | number) {
   const s = Math.max(0, ((typeof to === "number" ? to : ms(to)) - ms(from)) / 1000);
   if (s < 10) return `${s.toFixed(1)}s`;
   if (s < 60) return `${Math.round(s)}s`;
@@ -30,7 +32,7 @@ function duration(from: string, to: string | number) {
 }
 
 /** Re-renders every second while `on`, for the running timers. */
-function useNow(on: boolean) {
+export function useNow(on: boolean) {
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
     if (!on) return;
@@ -184,17 +186,54 @@ const HEADLINE: Record<NonNullable<RunSnapshot["outcome"]>, string> = {
 };
 
 /** What a Failed run tells the user: the failed Run Step, that nothing changed, and a reference for the server log. */
-function failedMessage(snap: RunSnapshot): string {
+function failedMessage(snap: RunView): string {
   const step = snap.steps.find((s) => s.outcome === "failed");
   return `${step?.label ?? "The run"} failed. The Queue still shows the previous run. Reference: run #${snap.run_id}`;
 }
 
 /** What an Interrupted run (the server restarted mid-run) tells the user. Its scoring either never committed, so nothing
  * changed, or committed before the restart, so its results stand without some narratives. */
-function interruptedMessage(snap: RunSnapshot): string {
+function interruptedMessage(snap: RunView): string {
   return recorded(snap)
     ? "Run interrupted after its results were recorded. The Queue now shows this run; some narratives may be missing."
     : "Run interrupted. The Queue still shows the previous run";
+}
+
+/** The Run Steps of a run, its outcome and what a failed or interrupted run tells the user: shared by the modal and the
+ * Copilot's progress card. `stream` says how the live updates are doing, for a run still going; a saved run has none. */
+export function RunStepsPanel({
+  snap,
+  now,
+  stream,
+  pollFailed = false,
+  runningHint = "",
+}: {
+  snap: RunView;
+  now: number;
+  stream?: StreamState;
+  pollFailed?: boolean;
+  runningHint?: string;
+}) {
+  const finished = snap.outcome != null;
+  return (
+    <>
+      <ol className="space-y-1" aria-live="polite" aria-label="Run Steps">
+        {snap.steps.map((s) => (
+          <StepRow key={s.key} step={s} now={now} inlineError={snap.outcome !== "failed"} />
+        ))}
+      </ol>
+      <p role="status" className={finished ? "font-semibold" : "text-ink-3"}>
+        {snap.outcome ? HEADLINE[snap.outcome] : `Running…${runningHint}`}
+      </p>
+      {snap.outcome === "failed" && <p className="text-neg">{failedMessage(snap)}</p>}
+      {snap.outcome === "interrupted" && <p className="text-neg">{interruptedMessage(snap)}</p>}
+      {!finished && stream && STREAM_NOTE[stream] && (
+        <p className="text-ink-3">
+          {pollFailed ? "Could not load the run's progress. Retrying…" : STREAM_NOTE[stream]}
+        </p>
+      )}
+    </>
+  );
 }
 
 /** "13:05" today, "6 Nov, 13:05" on another day: when the run started, in the viewer's time zone. */
@@ -277,21 +316,13 @@ export function RunAnalysisModal({
               A run was already in flight, so this one is shown instead of starting another.
             </p>
           )}
-          <ol className="space-y-1" aria-live="polite" aria-label="Run Steps">
-            {snap.steps.map((s) => (
-              <StepRow key={s.key} step={s} now={now} inlineError={snap.outcome !== "failed"} />
-            ))}
-          </ol>
-          <p role="status" className={finished ? "font-semibold" : "text-ink-3"}>
-            {snap.outcome ? HEADLINE[snap.outcome] : "Running… You can close this; the run carries on."}
-          </p>
-          {snap.outcome === "failed" && <p className="text-neg">{failedMessage(snap)}</p>}
-          {snap.outcome === "interrupted" && <p className="text-neg">{interruptedMessage(snap)}</p>}
-          {!finished && STREAM_NOTE[stream] && (
-            <p className="text-ink-3">
-              {pollFailed ? "Could not load the run's progress. Retrying…" : STREAM_NOTE[stream]}
-            </p>
-          )}
+          <RunStepsPanel
+            snap={snap}
+            now={now}
+            stream={stream}
+            pollFailed={pollFailed}
+            runningHint=" You can close this; the run carries on."
+          />
         </div>
         <div className="flex justify-end gap-2 border-t border-[rgb(31_38_80/0.08)] px-4 py-2.5">
           <button type="button" className="btn" onClick={onClose}>

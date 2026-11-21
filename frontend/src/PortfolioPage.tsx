@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "react-router-dom";
 import { api } from "./api/client";
 import { RecommendationPanel } from "./RecommendationPanel";
-import { usePublishScreen } from "./assistantScreen";
+import { usePublishScreen } from "./copilotScreen";
 import type { components } from "./api/schema";
 import { CONFIDENCE, DIRECTION, SUBJECT_KIND, SeedBadge, type Insight } from "./research";
 import {

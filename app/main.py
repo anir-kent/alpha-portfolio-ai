@@ -1,9 +1,14 @@
+import os
+import sqlite3
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from langchain_core.language_models import BaseChatModel
+from langgraph.checkpoint.sqlite import SqliteSaver
 from sqlalchemy import select
 
 from app.analysis_runs import AnalysisRuns, mark_stranded_runs_interrupted
+from app.copilot_runs import CopilotRuns
 from app.db import User, make_session_factory
 from app.exchanges import build_llm
 from app.rbac import ROLES
@@ -38,6 +43,12 @@ def seed_users(session_factory, password: str) -> None:
         db.commit()
 
 
+def _checkpointer(path: str) -> SqliteSaver:
+    """The Copilot graph's checkpoint store, where a turn paused for approval waits to be resumed."""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    return SqliteSaver(sqlite3.connect(path, check_same_thread=False))
+
+
 def create_app(
     settings: Settings | None = None,
     *,
@@ -50,11 +61,13 @@ def create_app(
     app = FastAPI(title="Alpha Portfolio AI", version="0.1.0")
     app.state.settings = settings
     app.state.session_factory = make_session_factory(settings.database_url)
+    app.state.checkpointer = _checkpointer(settings.copilot_checkpoint_path)
     app.state.report_index = ReportIndex(settings)
     app.state.llm = build_llm(settings, app.state.session_factory, chat_model=chat_model)
     # Before any run can start, a row with no outcome is from a process that died mid-run. One API process only (ADR-0005)
     mark_stranded_runs_interrupted(app.state.session_factory)
     app.state.analysis_runs = AnalysisRuns(app.state.session_factory)
+    app.state.copilot_runs = CopilotRuns(app.state.analysis_runs)
     seed_users(app.state.session_factory, settings.seed_user_password)
     app.add_middleware(
         CORSMiddleware,

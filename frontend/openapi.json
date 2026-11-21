@@ -417,13 +417,13 @@
         }
       }
     },
-    "/api/assistant/questions": {
+    "/api/copilot/questions": {
       "post": {
         "tags": [
-          "assistant"
+          "copilot"
         ],
         "summary": "Ask",
-        "operationId": "askAssistant",
+        "operationId": "askCopilot",
         "requestBody": {
           "content": {
             "application/json": {
@@ -478,14 +478,98 @@
         }
       }
     },
-    "/api/assistant/conversation": {
+    "/api/copilot/interrupts/{interrupt_id}/resume": {
+      "post": {
+        "tags": [
+          "copilot"
+        ],
+        "summary": "Resume",
+        "description": "Approve or Reject the write a paused turn asked for. Approve runs it, Reject tells the Copilot the Advisor\ndeclined. The turn carries on and comes back as the Question's turn does.",
+        "operationId": "resumeCopilotInterrupt",
+        "parameters": [
+          {
+            "name": "interrupt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Interrupt Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResumeIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Turn"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No paused turn of this Conversation has that id"
+          },
+          "409": {
+            "description": "The paused turn was already decided or cancelled"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/copilot/run": {
       "get": {
         "tags": [
-          "assistant"
+          "copilot"
+        ],
+        "summary": "Running Run",
+        "description": "The Analysis Run the Conversation's running turn is waiting on, once it has started. The progress card attaches\nthe existing run progress stream (`streamAnalysisRun`) to it, also after a reload.",
+        "operationId": "getCopilotRunningRun",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunningRun"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "The Conversation's turn is not waiting on an Analysis Run"
+          }
+        }
+      }
+    },
+    "/api/copilot/conversation": {
+      "get": {
+        "tags": [
+          "copilot"
         ],
         "summary": "Conversation",
         "description": "The current login session's Conversation, turns in order, for rendering after a reload.",
-        "operationId": "getAssistantConversation",
+        "operationId": "getCopilotConversation",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -503,10 +587,10 @@
         }
       }
     },
-    "/api/assistant/suggested-questions": {
+    "/api/copilot/suggested-questions": {
       "get": {
         "tags": [
-          "assistant"
+          "copilot"
         ],
         "summary": "Suggested Questions",
         "description": "The screen kind's three Suggested Questions: shortcuts, each asked as an ordinary Question.",
@@ -518,6 +602,7 @@
             "required": true,
             "schema": {
               "enum": [
+                "copilot",
                 "queue",
                 "portfolio",
                 "recommendation",
@@ -596,7 +681,9 @@
                     "access_denied",
                     "assistant.answered",
                     "assistant.refused",
-                    "assistant.failed"
+                    "assistant.failed",
+                    "assistant.approved",
+                    "assistant.rejected"
                   ],
                   "type": "string"
                 },
@@ -1999,6 +2086,24 @@
         "title": "AiStepOut",
         "description": "How far to rely on one AI step. No prompt or reply text; the Exchange id only for roles holding `llm:read`."
       },
+      "AnalysisRunRef": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "AnalysisRunRef"
+      },
       "Answer": {
         "properties": {
           "markdown": {
@@ -2018,6 +2123,14 @@
             },
             "type": "array",
             "title": "Follow Up Questions"
+          },
+          "suggested_functions": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Suggested Functions",
+            "default": []
           }
         },
         "type": "object",
@@ -2341,6 +2454,56 @@
           "request_limit"
         ],
         "title": "AssistantLimits"
+      },
+      "AttentionCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "who_needs_attention",
+            "title": "Kind",
+            "default": "who_needs_attention"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "total_clients": {
+            "type": "integer",
+            "title": "Total Clients"
+          },
+          "rows": {
+            "items": {
+              "$ref": "#/components/schemas/QueueRow"
+            },
+            "type": "array",
+            "title": "Rows"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link",
+            "default": "/queue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "as_of",
+          "total_clients",
+          "rows"
+        ],
+        "title": "AttentionCard",
+        "description": "Who needs attention now: the top rows of the current Analysis Run's Queue, as the Queue endpoint serves them."
       },
       "AuditEvent": {
         "properties": {
@@ -2770,6 +2933,59 @@
         ],
         "title": "ClassDriftOut"
       },
+      "ClientCandidate": {
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "risk_profile": {
+            "type": "string",
+            "title": "Risk Profile"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "name",
+          "risk_profile"
+        ],
+        "title": "ClientCandidate"
+      },
+      "ClientChoiceCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "client_choice",
+            "title": "Kind",
+            "default": "client_choice"
+          },
+          "candidates": {
+            "items": {
+              "$ref": "#/components/schemas/ClientCandidate"
+            },
+            "type": "array",
+            "title": "Candidates"
+          }
+        },
+        "type": "object",
+        "required": [
+          "candidates"
+        ],
+        "title": "ClientChoiceCard",
+        "description": "The Clients a name matched, for the Advisor to pick one: `focus_client` changed nothing."
+      },
       "ClientOut": {
         "properties": {
           "id": {
@@ -3080,6 +3296,89 @@
         "title": "ConfigUpdate",
         "description": "Partial update: only supplied top-level keys change."
       },
+      "ConfirmCard": {
+        "properties": {
+          "interrupt_id": {
+            "type": "string",
+            "title": "Interrupt Id"
+          },
+          "function": {
+            "type": "string",
+            "title": "Function"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          },
+          "client_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Name"
+          },
+          "recommendation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommendation Id"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          },
+          "portfolio_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolio Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "interrupt_id",
+          "function",
+          "summary",
+          "client_id",
+          "client_name",
+          "recommendation_id",
+          "version"
+        ],
+        "title": "ConfirmCard",
+        "description": "What a paused turn asks the Advisor to approve, as the confirm card shows it. The Client is named only for a role\nthat may read names."
+      },
       "Conversation": {
         "properties": {
           "id": {
@@ -3273,6 +3572,58 @@
           "new_breaches"
         ],
         "title": "DecisionResult"
+      },
+      "DriftCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "explain_drift",
+            "title": "Kind",
+            "default": "explain_drift"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "as_of": {
+            "type": "string",
+            "title": "As Of"
+          },
+          "portfolio_drift_pp": {
+            "type": "number",
+            "title": "Portfolio Drift Pp"
+          },
+          "tolerance_band": {
+            "$ref": "#/components/schemas/Band"
+          },
+          "asset_classes": {
+            "items": {
+              "$ref": "#/components/schemas/ClassDriftOut"
+            },
+            "type": "array",
+            "title": "Asset Classes"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "run_id",
+          "as_of",
+          "portfolio_drift_pp",
+          "tolerance_band",
+          "asset_classes",
+          "link"
+        ],
+        "title": "DriftCard",
+        "description": "Explain drift: the Focused Client's Asset-Class Drift and Portfolio Drift against the Tolerance Band, as the\nPortfolio endpoint serves them for the current Analysis Run."
       },
       "DriftOut": {
         "properties": {
@@ -3908,6 +4259,32 @@
           "findings"
         ],
         "title": "FlaggedRuleOut"
+      },
+      "FocusedClient": {
+        "properties": {
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "name"
+        ],
+        "title": "FocusedClient",
+        "description": "The Focused Client as the chip names it, for the user only: the prompt's workflow state carries the id alone."
       },
       "GovernanceOut": {
         "properties": {
@@ -4593,6 +4970,82 @@
           "permissions"
         ],
         "title": "Me"
+      },
+      "MemoCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "write_memo",
+            "title": "Kind",
+            "default": "write_memo"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "recommendation_id": {
+            "type": "integer",
+            "title": "Recommendation Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "memo_id": {
+            "type": "integer",
+            "title": "Memo Id"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "memo": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memo"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "claims_total": {
+            "type": "integer",
+            "title": "Claims Total"
+          },
+          "claims_grounded": {
+            "type": "integer",
+            "title": "Claims Grounded"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "recommendation_id",
+          "version",
+          "memo_id",
+          "status",
+          "memo",
+          "created_at",
+          "claims_total",
+          "claims_grounded",
+          "link"
+        ],
+        "title": "MemoCard",
+        "description": "Write advisor memo: the memo just written for the Client's current Recommendation version. Earlier memos are\nkept, and this is the newest."
       },
       "ModelCard": {
         "properties": {
@@ -5515,6 +5968,84 @@
         ],
         "title": "RestrictionOut"
       },
+      "ResumeIn": {
+        "properties": {
+          "decision": {
+            "type": "string",
+            "enum": [
+              "approve",
+              "reject"
+            ],
+            "title": "Decision"
+          }
+        },
+        "type": "object",
+        "required": [
+          "decision"
+        ],
+        "title": "ResumeIn"
+      },
+      "RiskCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "check_risk",
+            "title": "Kind",
+            "default": "check_risk"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "as_of": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of"
+          },
+          "risk_profile": {
+            "type": "string",
+            "title": "Risk Profile"
+          },
+          "score": {
+            "type": "number",
+            "title": "Score"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "risk": {
+            "$ref": "#/components/schemas/ComponentOut"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "run_id",
+          "as_of",
+          "risk_profile",
+          "score",
+          "label",
+          "risk",
+          "link"
+        ],
+        "title": "RiskCard",
+        "description": "Check risk: the risk component of the Client's priority, with its score and label, as the Queue serves them."
+      },
       "RuleOut": {
         "properties": {
           "rule_id": {
@@ -5555,6 +6086,79 @@
           "findings"
         ],
         "title": "RuleOut"
+      },
+      "RunCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "run_analysis",
+            "title": "Kind",
+            "default": "run_analysis"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "completed",
+              "completed_with_warnings",
+              "failed",
+              "interrupted"
+            ],
+            "title": "Outcome"
+          },
+          "started_at": {
+            "type": "string",
+            "title": "Started At"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "portfolios": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Portfolios"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/RunStepOut"
+            },
+            "type": "array",
+            "title": "Steps"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link",
+            "default": "/queue"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id",
+          "outcome",
+          "started_at",
+          "finished_at",
+          "portfolios",
+          "steps"
+        ],
+        "title": "RunCard",
+        "description": "Run Analysis: the Analysis Run the turn started, with its outcome and each Run Step as it ended. The live progress\ncard shows the same Run Steps from the run's progress stream while the run goes."
       },
       "RunSnapshot": {
         "properties": {
@@ -5710,11 +6314,25 @@
         ],
         "title": "RunStepOut"
       },
+      "RunningRun": {
+        "properties": {
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "run_id"
+        ],
+        "title": "RunningRun"
+      },
       "ScreenIdentity": {
         "properties": {
           "kind": {
             "type": "string",
             "enum": [
+              "copilot",
               "queue",
               "portfolio",
               "recommendation",
@@ -5838,6 +6456,7 @@
           "kind": {
             "type": "string",
             "enum": [
+              "copilot",
               "queue",
               "portfolio",
               "recommendation",
@@ -5864,6 +6483,63 @@
           "questions"
         ],
         "title": "SuggestedQuestions"
+      },
+      "SuitabilityCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "check_suitability",
+            "title": "Kind",
+            "default": "check_suitability"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "portfolio": {
+            "$ref": "#/components/schemas/SuitabilityOut"
+          },
+          "recommendation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommendation Id"
+          },
+          "post_trade": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PostTradeSuitability"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "run_id",
+          "portfolio",
+          "recommendation_id",
+          "post_trade",
+          "link"
+        ],
+        "title": "SuitabilityCard",
+        "description": "Check suitability: each Suitability Rule's result for the Portfolio, and for its Recommendation post-trade."
       },
       "SuitabilityLimits": {
         "properties": {
@@ -6121,6 +6797,53 @@
         ],
         "title": "ThresholdsOut"
       },
+      "TiltCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "suggest_research_tilt",
+            "title": "Kind",
+            "default": "suggest_research_tilt"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "recommendation_id": {
+            "type": "integer",
+            "title": "Recommendation Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "tilt": {
+            "$ref": "#/components/schemas/TiltOut"
+          },
+          "insights": {
+            "items": {
+              "$ref": "#/components/schemas/TiltInsight"
+            },
+            "type": "array",
+            "title": "Insights"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "recommendation_id",
+          "version",
+          "tilt",
+          "insights",
+          "link"
+        ],
+        "title": "TiltCard",
+        "description": "Suggest Research Tilt: the Recommendation's Research Tilt, with the approved Insights and Report passages behind it."
+      },
       "TiltEntryOut": {
         "properties": {
           "subject_kind": {
@@ -6175,6 +6898,55 @@
           "insight_ids"
         ],
         "title": "TiltEntryOut"
+      },
+      "TiltInsight": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "report_id": {
+            "type": "string",
+            "title": "Report Id"
+          },
+          "page": {
+            "type": "integer",
+            "title": "Page"
+          },
+          "subject_kind": {
+            "type": "string",
+            "title": "Subject Kind"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "direction": {
+            "type": "string",
+            "title": "Direction"
+          },
+          "confidence": {
+            "type": "string",
+            "title": "Confidence"
+          },
+          "passage": {
+            "type": "string",
+            "title": "Passage"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "report_id",
+          "page",
+          "subject_kind",
+          "subject",
+          "direction",
+          "confidence",
+          "passage"
+        ],
+        "title": "TiltInsight",
+        "description": "An approved Insight behind a Research Tilt, with its Report passage."
       },
       "TiltOut": {
         "properties": {
@@ -6324,6 +7096,77 @@
         ],
         "title": "TradeLineOut"
       },
+      "TradeLinesCard": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "propose_trade_lines",
+            "title": "Kind",
+            "default": "propose_trade_lines"
+          },
+          "client_id": {
+            "type": "string",
+            "title": "Client Id"
+          },
+          "recommendation_id": {
+            "type": "integer",
+            "title": "Recommendation Id"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "run_id": {
+            "type": "integer",
+            "title": "Run Id"
+          },
+          "total_value": {
+            "type": "number",
+            "title": "Total Value"
+          },
+          "turnover_pct": {
+            "type": "number",
+            "title": "Turnover Pct"
+          },
+          "trade_lines": {
+            "items": {
+              "$ref": "#/components/schemas/TradeLineOut"
+            },
+            "type": "array",
+            "title": "Trade Lines"
+          },
+          "post_trade_drift": {
+            "items": {
+              "$ref": "#/components/schemas/ClassDriftOut"
+            },
+            "type": "array",
+            "title": "Post Trade Drift"
+          },
+          "link": {
+            "type": "string",
+            "title": "Link"
+          }
+        },
+        "type": "object",
+        "required": [
+          "client_id",
+          "recommendation_id",
+          "version",
+          "status",
+          "run_id",
+          "total_value",
+          "turnover_pct",
+          "trade_lines",
+          "post_trade_drift",
+          "link"
+        ],
+        "title": "TradeLinesCard",
+        "description": "Propose Trade Lines: the Recommendation's Trade Lines and the post-trade weights."
+      },
       "Trajectory": {
         "properties": {
           "steps": {
@@ -6436,11 +7279,19 @@
             "title": "Question"
           },
           "outcome": {
-            "type": "string",
-            "enum": [
-              "answered",
-              "refused",
-              "failed"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "answered",
+                  "refused",
+                  "failed"
+                ]
+              },
+              {
+                "type": "string",
+                "const": "awaiting_approval"
+              }
             ],
             "title": "Outcome"
           },
@@ -6521,6 +7372,80 @@
               }
             ],
             "title": "Grounding Check Id"
+          },
+          "cards": {
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/AttentionCard"
+                },
+                {
+                  "$ref": "#/components/schemas/ClientChoiceCard"
+                },
+                {
+                  "$ref": "#/components/schemas/DriftCard"
+                },
+                {
+                  "$ref": "#/components/schemas/RiskCard"
+                },
+                {
+                  "$ref": "#/components/schemas/SuitabilityCard"
+                },
+                {
+                  "$ref": "#/components/schemas/TiltCard"
+                },
+                {
+                  "$ref": "#/components/schemas/TradeLinesCard"
+                },
+                {
+                  "$ref": "#/components/schemas/MemoCard"
+                },
+                {
+                  "$ref": "#/components/schemas/RunCard"
+                }
+              ],
+              "discriminator": {
+                "propertyName": "kind",
+                "mapping": {
+                  "check_risk": "#/components/schemas/RiskCard",
+                  "check_suitability": "#/components/schemas/SuitabilityCard",
+                  "client_choice": "#/components/schemas/ClientChoiceCard",
+                  "explain_drift": "#/components/schemas/DriftCard",
+                  "propose_trade_lines": "#/components/schemas/TradeLinesCard",
+                  "run_analysis": "#/components/schemas/RunCard",
+                  "suggest_research_tilt": "#/components/schemas/TiltCard",
+                  "who_needs_attention": "#/components/schemas/AttentionCard",
+                  "write_memo": "#/components/schemas/MemoCard"
+                }
+              }
+            },
+            "type": "array",
+            "title": "Cards",
+            "default": []
+          },
+          "workflow": {
+            "$ref": "#/components/schemas/WorkflowState",
+            "default": {}
+          },
+          "focused_client": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FocusedClient"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "pending_interrupt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConfirmCard"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -6704,6 +7629,34 @@
           "suitability_status"
         ],
         "title": "VersionOut"
+      },
+      "WorkflowState": {
+        "properties": {
+          "analysis_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnalysisRunRef"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "focused_client": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Focused Client"
+          }
+        },
+        "type": "object",
+        "title": "WorkflowState",
+        "description": "What the Copilot works on, as the prompt and the turn show it: the current Analysis Run (the latest completed\none, whose Queue the screens serve) and the Focused Client's id."
       }
     }
   }

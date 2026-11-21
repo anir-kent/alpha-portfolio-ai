@@ -6,10 +6,10 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import ai_steps, approvals, audit, grounding, recommendations
+from app import ai_steps, approvals, audit, grounding, narrative, recommendations
 from app import lineage as lineage_view
 from app.config_service import Config, get_config
-from app.db import DecisionRow, RecommendationNarrativeRow, RecommendationRow, RecommendationTiltRow, User
+from app.db import DecisionRow, RecommendationRow, RecommendationTiltRow, User
 from app.deps import get_db, get_market, require
 from app.market_data import MarketData
 from app.rbac import PERMISSIONS
@@ -177,7 +177,7 @@ class DecisionResult(BaseModel):
 
 def research_for(db: Session, rec_id: int, *, exchange_ids: bool = False) -> ResearchOut | None:
     t = db.get(RecommendationTiltRow, rec_id)
-    n = db.get(RecommendationNarrativeRow, rec_id)
+    n = narrative.latest(db, rec_id)
     if t is None and n is None:
         return None
     claims = grounding.results_for(db, n.check_id) if n and n.check_id else []

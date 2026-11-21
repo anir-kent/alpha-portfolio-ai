@@ -130,6 +130,59 @@ flowchart TB
 
 [Detailed component entry points and responsibilities](appendices.md#e9-component-entry-points-and-responsibilities).
 
+**Copilot graph.** The Copilot is a hand-built LangGraph graph (no prebuilt agent helpers). Each lookup and each Copilot Function is its own node. A model reply's tool calls run in order, each through its node, and the turn ends through `validate`, or through `budget_exhausted` when the Request budget is spent. `run_analysis` and `write_memo` pause the turn at an interrupt until the Advisor approves. The diagram is generated from the compiled graph (`app.assistant_agent.COPILOT`); a tool node's edges to every other tool node, which carry the in-reply ordering, are left out.
+
+<!-- BEGIN GENERATED: copilot-graph -->
+
+```mermaid
+flowchart TD
+  start(["start"])
+  end_(["end"])
+  copilot["<b>copilot</b><br/>one model request: call tools or reply"]
+  validate["<b>validate</b><br/>grounding, PII guard, Self-correction"]
+  budget_exhausted["<b>budget_exhausted</b><br/>Request budget spent"]
+  subgraph lookups["Lookups (read-only, every role)"]
+    direction LR
+    look_up_queue[look_up_queue]
+    look_up_portfolio[look_up_portfolio]
+    look_up_recommendation[look_up_recommendation]
+    look_up_approvals[look_up_approvals]
+    look_up_audit[look_up_audit]
+    look_up_governance[look_up_governance]
+    list_approved_insights[list_approved_insights]
+  end
+  subgraph functions["Copilot Functions (Advisors only)"]
+    direction LR
+    run_analysis[run_analysis]
+    who_needs_attention[who_needs_attention]
+    focus_client[focus_client]
+    explain_drift[explain_drift]
+    check_risk[check_risk]
+    check_suitability[check_suitability]
+    suggest_research_tilt[suggest_research_tilt]
+    propose_trade_lines[propose_trade_lines]
+    write_memo[write_memo]
+  end
+  start -.-> budget_exhausted
+  start -.-> copilot
+  functions -.-> budget_exhausted
+  functions -.-> copilot
+  functions -.-> lookups
+  copilot -.-> budget_exhausted
+  copilot -.-> functions
+  copilot -.-> lookups
+  copilot -.-> validate
+  lookups -.-> budget_exhausted
+  lookups -.-> functions
+  lookups -.-> copilot
+  validate -.-> end_
+  validate -.-> budget_exhausted
+  validate -.-> copilot
+  budget_exhausted --> end_
+```
+
+<!-- END GENERATED: copilot-graph -->
+
 Process settings (secrets, LLM mode and endpoint, Assistant limits, file locations) are read from `APP_`-prefixed environment variables by one settings object; they are not part of the business config above.
 
 ### Tiered approval policy

@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { api } from "./api/client";
-import { AskButton, usePublishScreen } from "./assistantScreen";
+import { AskButton, usePublishScreen } from "./copilotScreen";
 import { RunAnalysisModal, useRunProgress, type RunSnapshot } from "./RunAnalysisModal";
 import {
   Citations,
@@ -29,7 +29,7 @@ const LABELS = ["High", "Medium", "Low"] as const;
 type Item = NonNullable<ReturnType<typeof useQueue>["data"]>["items"][number];
 
 /** Four mini-bars, each scaled to its own weight (drift 40 / risk 30 / opportunity 20 / urgency 10). */
-function ScoreBreakdown({ components }: { components: Item["components"] }) {
+export function ScoreBreakdown({ components }: { components: Item["components"] }) {
   return (
     <div
       className="grid w-52 grid-cols-4 gap-1.5"
@@ -135,8 +135,9 @@ function Narrative({ r }: { r: Item }) {
 
 /** The Analysis Run in flight when the page loads (a reload, or coming back from another page), or null when idle. Asked
  * once per visit: from then on the run is followed over its own stream. */
-function useRunInFlight() {
+function useRunInFlight(enabled: boolean) {
   return useQuery({
+    enabled,
     queryKey: ["analysis-run-current"],
     queryFn: async () => {
       const { data, error, response } = await api.GET("/api/analysis/runs/current");
@@ -154,10 +155,12 @@ function useRunInFlight() {
 /** A run this page started, or attached to because its start found one already in flight (409). */
 type Followed = { snap: RunSnapshot; attached: boolean };
 
-export function QueuePage() {
+/** `canRun`: this role starts runs from the page. An Advisor's runs go through the Copilot instead (it asks for approval and
+ * shows the progress in the chat), so the button, the progress pill and the modal are for the other roles that may run. */
+export function QueuePage({ canRun }: { canRun: boolean }) {
   const [filters, setFilters] = useState<QueueParams>({ sort: "score" });
   const queue = useQueue(filters);
-  const inFlightOnLoad = useRunInFlight();
+  const inFlightOnLoad = useRunInFlight(canRun);
   const [started, setStarted] = useState<Followed | null>(null);
   // The run being followed: the one this page started or attached to, else the one in flight on load
   const followed = started?.snap ?? inFlightOnLoad.data ?? null;
@@ -183,7 +186,7 @@ export function QueuePage() {
   const onRunClick = () => (running ? setModalOpen(true) : run.mutate()); // while a run is in flight, open it
   const set = (patch: Partial<QueueParams>) => setFilters((f) => ({ ...f, ...patch }));
   const items = queue.data?.items ?? [];
-  // The selected row points the Assistant at one Portfolio; the server builds the Queue with the same filters and sort.
+  // The selected row points the Copilot at one Portfolio; the server builds the Queue with the same filters and sort.
   const [selected, setSelected] = useState<string | null>(null);
   const selectedRow = items.some((r) => r.portfolio_id === selected) ? selected : null;
   usePublishScreen(
@@ -215,29 +218,31 @@ export function QueuePage() {
           )
         }
         actions={
-          <>
-            {running && (
+          canRun && (
+            <>
+              {running && (
+                <button
+                  type="button"
+                  className="pill pill-info cursor-pointer"
+                  onClick={() => setModalOpen(true)}
+                  aria-haspopup="dialog"
+                >
+                  <span className="run-spin run-spin-sm" aria-hidden="true" />
+                  Analysis running… <span className="underline">View progress</span>
+                </button>
+              )}
               <button
-                type="button"
-                className="pill pill-info cursor-pointer"
-                onClick={() => setModalOpen(true)}
-                aria-haspopup="dialog"
+                ref={runButton}
+                className="btn btn-primary"
+                onClick={onRunClick}
+                disabled={run.isPending || inFlightOnLoad.isPending} // until `current` answers, a click could start what is already running
+                aria-haspopup={running ? "dialog" : undefined}
+                title={running ? `Run #${progress.snap.run_id} is in flight; opens its progress` : undefined}
               >
-                <span className="run-spin run-spin-sm" aria-hidden="true" />
-                Analysis running… <span className="underline">View progress</span>
+                {run.isPending ? "Starting…" : running ? "Analysis Run in progress" : "Run analysis"}
               </button>
-            )}
-            <button
-              ref={runButton}
-              className="btn btn-primary"
-              onClick={onRunClick}
-              disabled={run.isPending || inFlightOnLoad.isPending} // until `current` answers, a click could start what is already running
-              aria-haspopup={running ? "dialog" : undefined}
-              title={running ? `Run #${progress.snap.run_id} is in flight; opens its progress` : undefined}
-            >
-              {run.isPending ? "Starting…" : running ? "Analysis Run in progress" : "Run analysis"}
-            </button>
-          </>
+            </>
+          )
         }
       />
       {run.isError && <ErrorLine>{run.error.message}</ErrorLine>}
@@ -339,7 +344,7 @@ export function QueuePage() {
             <thead>
               <tr>
                 <th>
-                  <span className="sr-only">Ask the Assistant</span>
+                  <span className="sr-only">Ask the Copilot</span>
                 </th>
                 <th>Client</th>
                 <th>Risk Profile</th>
@@ -372,11 +377,7 @@ export function QueuePage() {
                     <td className="capitalize">{r.risk_profile}</td>
                     <td className="num">
                       <div className="flex flex-col items-end gap-0.5">
-                        <ScoreDial
-                          value={r.score}
-                          tone={r.label === "High" ? "neg" : r.label === "Medium" ? "warn" : "pos"}
-                          label="Priority score"
-                        />
+                        <ScoreDial value={r.score} tone={LABEL_TONE[r.label]} label="Priority score" />
                         <Pill tone={LABEL_TONE[r.label]}>{r.label}</Pill>
                       </div>
                     </td>

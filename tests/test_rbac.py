@@ -40,3 +40,9 @@ def test_every_role_is_known_to_the_permission_matrix(login):
 @pytest.mark.parametrize("role", ROLES)
 def test_every_role_may_use_the_assistant(login, role):
     assert "assistant:use" in login(role).get("/api/auth/me").json()["permissions"]
+
+
+@pytest.mark.parametrize("role", ROLES)
+def test_only_an_advisor_may_have_the_copilot_run_copilot_functions(login, role):
+    # The frontend lands each role on its first nav item: `copilot:act` puts the Copilot page first for Advisors only.
+    assert ("copilot:act" in login(role).get("/api/auth/me").json()["permissions"]) is (role == "advisor")

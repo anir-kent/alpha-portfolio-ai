@@ -9,6 +9,9 @@ The skills speak in terms of five canonical triage roles. This file maps those r
 | `ready-for-agent`          | `ready-for-agent`    | Fully specified, ready for an AFK agent  |
 | `ready-for-human`          | `ready-for-human`    | Requires human implementation            |
 | `wontfix`                  | `wontfix`            | Will not be actioned                     |
+| (none)                     | `resolved`           | Done: every acceptance box is checked    |
+
+`resolved` is this repo's own closed state and has no matching skill role. Set it once a ticket's work is committed and all its acceptance boxes are checked. A ticket blocked by others is unblocked when each of them is `resolved`.
 
 When a skill mentions a role (e.g. "apply the AFK-ready triage label"), use the corresponding label string from this table.
 

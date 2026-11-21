@@ -325,10 +325,12 @@ class RecommendationTiltRow(Base):
 
 
 class RecommendationNarrativeRow(Base):
-    """The generated advisor memo for one Recommendation; its claims and flags are GroundingResultRows of `check_id`."""
+    """One generated advisor memo for a Recommendation; its claims and flags are GroundingResultRows of `check_id`.
+    Append-only: the run writes the first, a Copilot memo adds another, and the newest is the one shown."""
 
     __tablename__ = "recommendation_narratives"
-    recommendation_id: Mapped[int] = mapped_column(ForeignKey("recommendations.id"), primary_key=True)
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    recommendation_id: Mapped[int] = mapped_column(ForeignKey("recommendations.id"), index=True)
     status: Mapped[str] = mapped_column(String)  # complete | failed
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
     check_id: Mapped[str | None] = mapped_column(String, nullable=True)
@@ -384,6 +386,31 @@ class AssistantTurnRow(Base):
     exchange_hash: Mapped[str | None] = mapped_column(String, nullable=True)
     trajectory_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     failure_reason: Mapped[str | None] = mapped_column(String, nullable=True)  # a failed turn's reason, else None
+    cards_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # the turn's result cards, in order
+    workflow_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # the workflow state as the turn ended
+
+
+class CopilotInterruptRow(Base):
+    """A Copilot turn paused for the Advisor's approval of a write (spec: Human-in-the-loop via interrupts). It holds
+    what the confirm card shows and what a resume needs to rebuild the turn; the LangGraph checkpoint (thread
+    `thread_id`) is used only to pause and resume. The Conversation's turns and the Audit Events stay the record: the
+    turn is stored when it completes, and each decision is an Audit Event. `status` is the only field that changes."""
+
+    __tablename__ = "copilot_interrupts"
+    id: Mapped[str] = mapped_column(String, primary_key=True)  # LangGraph's interrupt id
+    conversation_id: Mapped[int] = mapped_column(ForeignKey("conversations.id"), index=True)
+    thread_id: Mapped[str] = mapped_column(String)
+    created_at: Mapped[str] = mapped_column(String)
+    resolved_at: Mapped[str | None] = mapped_column(String, nullable=True)
+    status: Mapped[str] = mapped_column(String, index=True)  # pending | approved | rejected | cancelled
+    question: Mapped[str] = mapped_column(Text)
+    screen_json: Mapped[str] = mapped_column(Text)
+    screen_context_hash: Mapped[str | None] = mapped_column(String, nullable=True)
+    request_user: Mapped[str] = mapped_column(Text)  # the turn's first prompt, as the model was sent it
+    trajectory_id: Mapped[str] = mapped_column(String)  # the turn's LLM Trajectory, which the resume continues
+    function: Mapped[str] = mapped_column(String)
+    payload_json: Mapped[str] = mapped_column(Text)  # what the confirm card is about
+    state_json: Mapped[str] = mapped_column(Text)  # the turn's figures, steps, cards and workflow state when it paused
 
 
 def make_session_factory(url: str) -> sessionmaker:
@@ -405,7 +432,28 @@ def make_session_factory(url: str) -> sessionmaker:
     _add_exchange_trajectory(engine)
     _add_exchange_graph_node(engine)
     _add_insight_chunk_id(engine)
+    _make_narratives_append_only(engine)
     return sessionmaker(engine, expire_on_commit=False)
+
+
+def _make_narratives_append_only(engine: Engine) -> None:
+    """An existing database keyed its memos by Recommendation, so a Recommendation had one: rebuild the table with its
+    own id, the memos kept as they are."""
+    if engine.dialect.name != "sqlite" or inspect(engine).get_pk_constraint("recommendation_narratives")[
+        "constrained_columns"
+    ] != ["recommendation_id"]:
+        return
+    columns = "recommendation_id, status, error, check_id, memo, model, prompt_version, created_at"
+    with engine.begin() as conn:
+        conn.execute(text("ALTER TABLE recommendation_narratives RENAME TO recommendation_narratives_old"))
+        Base.metadata.tables[RecommendationNarrativeRow.__tablename__].create(conn)
+        conn.execute(
+            text(
+                f"INSERT INTO recommendation_narratives ({columns}) "
+                f"SELECT {columns} FROM recommendation_narratives_old ORDER BY rowid"
+            )
+        )
+        conn.execute(text("DROP TABLE recommendation_narratives_old"))
 
 
 def _add_run_outcome_columns(engine) -> None:
@@ -421,10 +469,15 @@ def _add_run_outcome_columns(engine) -> None:
 
 
 def _add_turn_columns(engine: Engine) -> None:
-    """Add failure reasons and Trajectory summaries idempotently; older turns keep their safe defaults."""
+    """Add failure reasons, Trajectory summaries and result cards and workflow state idempotently; older turns keep their safe defaults."""
     with engine.begin() as conn:
         existing = {c["name"] for c in inspect(conn).get_columns("assistant_turns")}
-        for name, kind in (("failure_reason", "VARCHAR"), ("trajectory_json", "TEXT")):
+        for name, kind in (
+            ("failure_reason", "VARCHAR"),
+            ("trajectory_json", "TEXT"),
+            ("cards_json", "TEXT"),
+            ("workflow_json", "TEXT"),
+        ):
             if name not in existing:
                 conn.execute(text(f"ALTER TABLE assistant_turns ADD COLUMN {name} {kind}"))
 

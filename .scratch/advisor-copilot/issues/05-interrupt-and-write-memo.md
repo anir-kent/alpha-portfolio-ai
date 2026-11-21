@@ -10,14 +10,14 @@ See spec: Human-in-the-loop via interrupts, Memo regeneration, Audit.
 
 **Blocked by:** 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Calling `write_memo` pauses the turn and the response carries the confirm payload; nothing is written before Approve
-- [ ] Approve appends a new memo for the current Recommendation version, with no new Recommendation version, and old memos remain
-- [ ] Reject returns "declined" to the model and the turn completes
-- [ ] A reload mid-pause shows the same confirm card and resuming works
-- [ ] A new message while paused cancels the interrupt as rejected
-- [ ] A resume for a stale or already-resolved interrupt is refused
-- [ ] Approve and Reject decisions and the memo write are Audit Events naming the Advisor and the Copilot channel
-- [ ] The checkpoint is used only for pause and resume; Conversation and Audit Event records remain the record of truth
-- [ ] Tests on the HTTP API seam cover the above
+- [x] Calling `write_memo` pauses the turn and the response carries the confirm payload; nothing is written before Approve
+- [x] Approve appends a new memo for the current Recommendation version, with no new Recommendation version, and old memos remain
+- [x] Reject returns "declined" to the model and the turn completes
+- [x] A reload mid-pause shows the same confirm card and resuming works
+- [x] A new message while paused cancels the interrupt as rejected
+- [x] A resume for a stale or already-resolved interrupt is refused
+- [x] Approve and Reject decisions and the memo write are Audit Events naming the Advisor and the Copilot channel
+- [x] The checkpoint is used only for pause and resume; Conversation and Audit Event records remain the record of truth
+- [x] Tests on the HTTP API seam cover the above

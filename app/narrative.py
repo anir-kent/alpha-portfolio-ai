@@ -6,6 +6,7 @@ engine, from the engine's own figures plus the *grounded* claims only. A failing
 """
 
 import json
+from dataclasses import replace
 from datetime import UTC, datetime
 
 from pydantic import BaseModel, ValidationError
@@ -75,8 +76,30 @@ def build_memo(rec: RecommendationRow, tilt: RecommendationTiltRow | None, resul
     return "\n".join(out)
 
 
-def generate(db: Session, llm: LlmClient, rec: RecommendationRow) -> RecommendationNarrativeRow:
+def latest(db: Session, recommendation_id: int) -> RecommendationNarrativeRow | None:
+    """The memo to show for the Recommendation: its newest complete one, so a later failed attempt does not hide a good
+    memo, else the newest failed attempt. Memos are append-only, so earlier ones stay."""
+    newest = (
+        select(RecommendationNarrativeRow)
+        .where(RecommendationNarrativeRow.recommendation_id == recommendation_id)
+        .order_by(RecommendationNarrativeRow.id.desc())
+        .limit(1)
+    )
+    return db.scalar(newest.where(RecommendationNarrativeRow.status == "complete")) or db.scalar(newest)
+
+
+def generate(
+    db: Session,
+    llm: LlmClient,
+    rec: RecommendationRow,
+    *,
+    actor: audit.Actor | None = None,
+    channel: str | None = None,
+) -> RecommendationNarrativeRow:
+    """Appends a memo for `rec`. The event's actor is the memo-writer system unless `actor` (the Advisor, for a memo
+    asked for through the Copilot) is given, and its payload names the `channel` that asked for it."""
     now = audit.format_ts(datetime.now(UTC))
+    via = {"channel": channel} if channel else {}
     scope = dict(portfolio_id=rec.client_id, client_id=rec.client_id, recommendation_id=str(rec.id))
     response = None
     try:
@@ -95,8 +118,15 @@ def generate(db: Session, llm: LlmClient, rec: RecommendationRow) -> Recommendat
         audit.record(
             db,
             "memo_generated",
-            audit.Actor.system("memo-writer", prompt_version=RECOMMENDATION_NARRATIVE.label),
-            {"status": "failed", "error": row.error, **exchange_ref(e if isinstance(e, LlmError) else response)},
+            replace(actor, prompt_version=RECOMMENDATION_NARRATIVE.label)
+            if actor
+            else audit.Actor.system("memo-writer", prompt_version=RECOMMENDATION_NARRATIVE.label),
+            {
+                "status": "failed",
+                "error": row.error,
+                **via,
+                **exchange_ref(e if isinstance(e, LlmError) else response),
+            },
             parents=[p for p in [recommendations.last_event_id(db, rec.id)] if p],
             **scope,
         )
@@ -117,9 +147,12 @@ def generate(db: Session, llm: LlmClient, rec: RecommendationRow) -> Recommendat
     audit.record(
         db,
         "memo_generated",
-        audit.Actor.system("memo-writer", model=response.model, prompt_version=response.prompt_version),
+        replace(actor, model=response.model, prompt_version=response.prompt_version)
+        if actor
+        else audit.Actor.system("memo-writer", model=response.model, prompt_version=response.prompt_version),
         {
             "status": "complete",
+            **via,
             "check_id": check_id,
             "summary": grounding.summarise(results),
             "memo_chars": len(memo),
@@ -131,7 +164,7 @@ def generate(db: Session, llm: LlmClient, rec: RecommendationRow) -> Recommendat
     return row
 
 
-def generate_for_run(db: Session, llm: LlmClient, run_id: int) -> int:
+def generate_for_run(db: Session, llm: LlmClient, run_id: int, channel: str | None = None) -> int:
     """A memo for each of the run's Recommendations that had approved research in play. Returns how many failed."""
     recs = db.scalars(
         select(RecommendationRow)
@@ -139,4 +172,4 @@ def generate_for_run(db: Session, llm: LlmClient, run_id: int) -> int:
         .where(RecommendationRow.run_id == run_id)
         .order_by(RecommendationRow.id)
     ).all()
-    return sum(generate(db, llm, rec).status == "failed" for rec in recs)
+    return sum(generate(db, llm, rec, channel=channel).status == "failed" for rec in recs)

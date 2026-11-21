@@ -268,7 +268,7 @@ Edges:
 
 ## Further Notes
 
-- Moving from the prebuilt `ToolNode` and `tools_condition` to per-tool nodes must keep today's guarantee that tools run on the turn's database session with capture intact. Today's tools are async for this reason, and that constraint stays.
+- Moving from the prebuilt `ToolNode` and `tools_condition` to per-tool nodes must keep today's guarantee that tools run on the turn's database session with capture intact. The tools are synchronous LangChain `@tool` functions, and each tool node runs its call on the graph's thread, one call at a time. Keep them that way: a tool must not run concurrently with another or off the turn's Session.
 - The checkpointer adds persisted graph state alongside the existing Conversation records. Keep the Conversation and Audit Event records as the record of truth. The checkpoint exists only to pause and resume.
 - The Request budget counts model requests across an interrupt: the turn before the pause and the turn after resume share one budget.
 - The standalone Run Analysis entry point is removed only for Advisors. Check which other roles hold run permission before removing the modal component altogether.

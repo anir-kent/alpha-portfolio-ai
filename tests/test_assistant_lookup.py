@@ -44,7 +44,7 @@ def test_cross_screen_lookup_grounds_figures_and_preserves_the_trajectory(app, l
     assert trajectory["input_tokens"] > 0 and trajectory["output_tokens"] > 0
     result = str(script.requests[1].tool_returns["look_up_portfolio"])
     assert isinstance(result, str) and '"portfolio_id":"C001"' in result
-    assert advisor.get("/api/assistant/conversation").json()["turns"][0]["trajectory"] == trajectory
+    assert advisor.get("/api/copilot/conversation").json()["turns"][0]["trajectory"] == trajectory
     event = events(app, "assistant.answered")[-1]
     assert len(event["exchanges"]) == 3
     assert event["exchanges"][-1]["exchange_id"] == turn["exchange_id"]
@@ -99,7 +99,7 @@ def test_one_request_answer_has_a_summary_and_suggested_questions_drop_tool_hist
     )
     advisor = login("advisor")
     ask(advisor, "Look it up", QUEUE)
-    question = advisor.get("/api/assistant/suggested-questions", params={"kind": "queue"}).json()["questions"][0]
+    question = advisor.get("/api/copilot/suggested-questions", params={"kind": "queue"}).json()["questions"][0]
     turn = ask(advisor, question, QUEUE).json()
     assert turn["outcome"] == "answered"
     assert turn["trajectory"]["requests_used"] == 1
@@ -109,7 +109,7 @@ def test_one_request_answer_has_a_summary_and_suggested_questions_drop_tool_hist
 
 
 def test_invalid_lookup_arguments_fail_without_a_retry(app, login, model):
-    script = serve(app, ScriptedModel(call("look_up_portfolio")))
+    script = serve(app, ScriptedModel(call("look_up_portfolio", portfolio_id=["C001"])))
     turn = ask(login("advisor"), "Look it up", QUEUE).json()
     assert turn["outcome"] == "failed"
     assert len(script.requests) == turn["trajectory"]["requests_used"] == 1
@@ -153,7 +153,7 @@ def test_governance_capture_health_counts_trajectories_and_the_share_of_turns_th
     assert health["lookup_share"] == 0.5
 
 
-def test_a_question_needing_one_lookup_is_a_two_request_agent_tools_agent_trajectory(app, login, model):
+def test_a_question_needing_one_lookup_is_a_two_request_copilot_lookup_copilot_trajectory(app, login, model):
     """Ticket 03: the Assistant graph's tracer bullet, on a scripted fake chat model (the offline twin of a live
     Suggested Question)."""
     advisor = login("advisor")
@@ -172,5 +172,5 @@ def test_a_question_needing_one_lookup_is_a_two_request_agent_tools_agent_trajec
     auditor = login("auditor")
     exchanges = [e for e in events(app, "assistant.answered")[-1]["exchanges"]]
     nodes = [auditor.get(f"/api/llm/exchanges/{e['exchange_id']}").json()["graph_node"] for e in exchanges]
-    assert nodes == ["agent", "agent"]  # each model request was the `agent` Graph Node's; `tools` makes none
+    assert nodes == ["copilot", "copilot"]  # each model request was the `copilot` Graph Node's; tool nodes make none
     assert auditor.get("/api/audit/verify").json()["valid"]

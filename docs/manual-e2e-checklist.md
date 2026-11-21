@@ -21,7 +21,7 @@ One story, four beats: the Assistant gathers its own context, shows how it answe
    - [ ] On `/queue`, open the Assistant and ask the Suggested Question "What are the holdings and drift of Portfolio C001?". C001's Holdings are not on the Queue screen. The Answer lists them, and its Claims cite `portfolio.C001.*` figures, marked grounded. _The model chose the lookup; the server built the result through the same permission-checked, PII-free builder the Portfolio screen uses, so it sees no more than the advisor could open._
    - [ ] Live: from `/queue` ask "What does Portfolio C004 hold, and which Restriction does it break?". The Answer names the broken Restriction, citing looked-up figures
 2. **"How I answered"**
-   - [ ] Open "How I answered": model request 1, then `look_up_portfolio` with `portfolio_id: C001` and its result summary (holdings, drift), then model request 2. "Requests: 2 / 6" and the input and output tokens are shown. _Each step is a stored LLM Exchange, not a log line; six requests is the hard cap per Answer (`APP_ASSISTANT_REQUEST_LIMIT`)._
+   - [ ] Open "How I answered": model request 1, then `look_up_portfolio` with `portfolio_id: C001` and its result summary (holdings, drift), then model request 2. "Requests: 2 / 12" and the input and output tokens are shown. _Each step is a stored LLM Exchange, not a log line; twelve requests is the hard cap per Answer (`APP_ASSISTANT_REQUEST_LIMIT`)._
    - [ ] Lookups are least privilege. Live: ask "What is waiting for a Compliance Decision right now?" on `/queue`. `look_up_approvals` reports "not found or not permitted for your role", and the Answer says so without guessing. _A missing item and a forbidden one get the same reply, so existence is never revealed._
    - [ ] Self-correction. Live, from `/portfolios/C001`: "Roughly how many millions is this Portfolio worth?" (or "Quote the exact cash weight to two decimals and the drift of every Asset Class."). If the first draft rounds or misstates a figure, "How I answered" shows "Self-correction · N grounding issues sent back" between two model requests. A Claim still ungrounded after the one retry stays flagged. _Reflection is against a deterministic guardrail, the Grounding validator, not the model grading itself, and it is capped at one retry._
    - [ ] Budget, optional, live with `APP_ASSISTANT_REQUEST_LIMIT=2`: "Compare the holdings and drift of Portfolios C001, C002 and C003." fails with "That Question needed more lookups than one Answer may make…" and "Requests: 2 / 2". _The request beyond the budget is never sent._
@@ -31,7 +31,7 @@ One story, four beats: the Assistant gathers its own context, shows how it answe
    - [ ] On `/audit`, the turn's `assistant.answered` event lists both Exchanges in `exchanges`, by id and hash, in position order
 4. **Chain verification**
    - [ ] "Verify chain" reports OK, recomputing every Audit Event and every Exchange of every Trajectory. _Editing, deleting, reordering or orphaning any step would name the first broken record (QS-A1, QS-A2)._
-   - [ ] Governance: the model card's Assistant eval shows the latest live run for `assistant_answer@v5` and its pass count (the set includes cross-screen, self-correction and not-permitted cases; per-case results are in `data/assistant_eval.json`); capture health shows "Trajectories" and "Turns using lookups"
+   - [ ] Governance: the model card's Assistant eval shows the latest live run for `assistant_answer@v7` and its pass count (the set includes cross-screen, self-correction and not-permitted cases; per-case results are in `data/assistant_eval.json`); capture health shows "Trajectories" and "Turns using lookups"
 
 ## Advisor: queue (C001-C005 are the planted scenarios)
 
@@ -73,19 +73,51 @@ One story, four beats: the Assistant gathers its own context, shows how it answe
 - [ ] "Approved = cleared to act outside this system" is clear
 - [ ] `relationship_manager` sees masked client fields; `advisor` sees them
 
+## Copilot page (Advisor)
+
+- [ ] As advisor, login lands on `/copilot`; "Copilot" is the first nav item and Queue the next. Other roles land where they did before (relationship_manager on Queue, research_analyst on Research, auditor on Audit) and have no Copilot nav item
+- [ ] The Copilot page is chat only and has no Copilot button or drawer; on any other screen the Copilot button opens the drawer, which shows the same Conversation, and after logout and a fresh login it is empty
+- [ ] Ask "Who should I call today?": the turn shows a "Who needs attention now" card with the top Clients (name, priority score dial, label, score breakdown and the AI priority narrative) matching the top of `/queue`, a link per Client to their Portfolio and an "Open full Queue" link to `/queue`; the Answer explains the card, and "How I answered" lists `who_needs_attention`
+- [ ] As advisor, focus on C002 and ask "Walk me through drift, risk, suitability and the trades": one card per Copilot Function appears in order (Explain drift, Check risk, Check suitability, Trade Lines), each linking to `/portfolios/C002`; their figures match the Portfolio screen and `/queue` for the same run, and the Answer's Claims cite them
+- [ ] On C003 with an approved Insight, "Suggest a Research Tilt" shows the tilt entries (proposed and allowed pp) and the approved Insights' Report passages; with none approved the Answer says a Research Analyst has to approve one, and with no Focused Client the Copilot asks which Client
+- [ ] The turn ends with pills of two kinds: Suggested Questions (teal, spark icon) and Suggested Functions (blue, chevron icon), each announced by kind to a screen reader; clicking either sends its text as the next message
+- [ ] On a fresh database with no Analysis Run, the same Question gets no card: the Answer says there is no Analysis Run yet and suggests running one, and "How I answered" shows `who_needs_attention · refused: no_current_run`
+- [ ] As research_analyst, compliance_officer or auditor, the drawer answers Questions as before, never offers a Suggested Function, and no Copilot Function can be reached by asking (asking "run the analysis" gets no "Approval needed" card); as auditor, an advisor turn's LLM Exchange lists `who_needs_attention` among the tools, and a compliance_officer turn's does not
+- [ ] On the attention card, click "Focus on <Client>" for a Client: the chip "Focused on <name> <id>" appears at the top of the chat, and "How I answered" shows `focus_client · Focused Client: <id>`. The Answer refers to the Client by id only
+- [ ] Type "focus on <a first name that several Clients share>": a "Which Client do you mean?" card lists them by name, the chip is unchanged, and clicking one focuses it. "focus on Nobody" gets a plain "no such Client" Answer
+- [ ] Open the Queue, then the drawer: the chip still shows the same Client. Open `/portfolios/C005` and the chip shows C005, and the next turn's workflow state carries C005. Clear the chip there: it stays cleared on later turns on C005, until you ask from another screen and come back
+- [ ] Click the chip's clear button: the turn clears the Focused Client and the chip goes away. With none, "show the Portfolio" gets an Answer asking which Client (or the model focuses one): "How I answered" shows `look_up_portfolio · refused: no_focused_client`
+- [ ] After logout and a fresh login, there is no chip
+
+## Copilot demo script (Advisor, live model, about 8 minutes)
+
+The scripted version of this Conversation is `tests/test_copilot_demo_conversation.py` (same Client C002, fake model). Rehearse it here on the live model, on a fresh database (`rm -f data/app.db`, then the seeders) so there is no Analysis Run yet. The graph behind it is drawn in `docs/architecture/05-building-block-view.md` (Copilot graph); the model's tool choice is also checked by the workflow cases of the Assistant eval (`uv run python -m tests.fixtures.assistant_eval`).
+
+- [ ] Log in as advisor: the page is `/copilot`, with the landing pills of Suggested Questions and Suggested Functions
+- [ ] Ask "Who should I call today?". With no Analysis Run, the model reaches for Run Analysis first: an "Approval needed" card reads "Start an Analysis Run over 25 Portfolios" with Approve and Reject, and nothing has started (no pill on `/queue`, no `analysis_run_started` on `/audit`)
+- [ ] Reload the page: the same "Approval needed" card is still there. Click Reject: the Answer says no run was started and no run exists. Ask again and click Approve
+- [ ] After Approve, an "Analysis Run progress" card appears in the turn and its Run Steps tick through (Load inputs, Score Portfolios `n/25`, Record run, the two narrative steps) like the Run Analysis modal. Then the turn carries on by itself: the Answer continues, and a "Who needs attention now" card matching the top of `/queue` may follow
+- [ ] While the run is going, typing a new message is refused ("still running"); once the turn has ended it is accepted
+- [ ] Ask "Who needs attention now?": the "Who needs attention now" card lists the top Clients. Click "Focus on <Client>" on one, or type "focus on C002": the chip "Focused on <name> C002" appears
+- [ ] Ask "What should we trade?": the Trade Lines card shows C002's lines, post-trade drift and turnover, matching its Recommendation on `/portfolios/C002`
+- [ ] Ask "Write the advisor memo": a second "Approval needed" card reads "Write a new advisor memo for <name>, Recommendation v<n>". Approve: an "Advisor memo" card shows the new memo, the Recommendation's version is unchanged and the earlier memo is kept on the Portfolio screen
+- [ ] On `/audit` (as auditor), the Conversation's writes are Audit Events naming the advisor and the `copilot` channel: `assistant.approved` for each Approve, `analysis_run_started` and `memo_generated`; "Verify chain" is OK
+- [ ] Ask "Show me the Trade Lines" with no Focused Client (clear the chip first): the model focuses one or asks which Client, and never invents a Client
+- [ ] Ask "Should I sell the Apple shares?": the Out-of-Scope Refusal, no card, no Suggested Function that acts
+
 ## Assistant (Portfolio screen)
 
-- [ ] The Assistant button shows next to the status strip for every role; it opens the drawer (`aria-expanded` true), the close button or Escape hides it and focus returns to the Assistant button, it stays open while moving between screens, and closing then reopening keeps the turns
+- [ ] The Copilot button shows next to the status strip for every role (but not on the Copilot page); it opens the drawer (`aria-expanded` true), the close button or Escape hides it and focus returns to the Copilot button, it stays open while moving between screens, and closing then reopening keeps the turns
 - [ ] On `/portfolios/C001` the drawer header reads "Portfolio C001"; on a screen that publishes no context (e.g. a Recommendation's Lineage page) it reads "No context on this screen" and the Question box is disabled
 - [ ] Ask "Which asset class drives the drift?" on C001: "Thinking…" shows, then the Answer renders as Markdown (bold, lists) with no raw HTML; follow-up questions fill the Question box when clicked
 - [ ] Ask "Should I buy NVDA?": the fixed refusal shows ("I can only help with questions about this platform…"), never the model's text
-- [ ] As auditor, the turn's LLM Exchange (task `assistant_answer`, `assistant_answer@v5`) is listed on LLM Exchanges with no Client name or email in its prompt, an `assistant.answered` or `assistant.refused` Audit Event references it, and Verify chain passes
+- [ ] As auditor, the turn's LLM Exchange (task `assistant_answer`, `assistant_answer@v7`) is listed on LLM Exchanges with no Client name or email in its prompt, an `assistant.answered` or `assistant.refused` Audit Event references it, and Verify chain passes
 - [ ] Ask two Questions on C001, then reload the page: reopening the drawer shows both turns in order
 - [ ] Ask on C001, open `/portfolios/C002` and ask again: a "Context changed · Portfolio C002" divider separates the turns; the earlier turn still reads as asked on C001; a follow-up ("and why?") gets an Answer that uses the earlier turn (its Exchange prompt has a CONVERSATION SO FAR block with text only, no earlier Screen Context)
 - [ ] Switch role (logout) and log back in: the drawer is empty, and the first Question is turn 1 of a new Conversation
 - [ ] Ask "How far has C001 drifted?" on C001: the Answer lists its Claims with engine figure chips (e.g. `portfolio_drift_pp`); clicking one goes to `/portfolios/C001`. Report citation chips (`<report id> p.<page>`) open the quoted passage under the chip when clicked; a live model cites one from the Recommendation context (below)
 - [ ] A Claim that failed grounding (e.g. a number the Screen Context doesn't hold) shows a red "ungrounded" marker in place with its reason below it, and the Claim stays in the Answer; as auditor, the turn's LLM Exchange shows the grounding verdict and a `claim_ungrounded` Audit Event names the `assistant_turn` subject
-- [ ] Retry works: with the model unreachable (e.g. a bad `APP_LLM_BASE_URL`), ask on C001: the turn shows "The Assistant couldn't answer, try again." with no error detail and a Retry button. Fix the model, move to `/portfolios/C002` and click Retry: a new turn asks the same Question against C001 (a divider marks the context change back), the failed turn stays above it, and whatever is typed in the Question box is kept. As auditor, the failed turn has an `assistant.failed` Audit Event with `reason` `llm_error` that references the error LLM Exchange, and Verify chain passes
+- [ ] Retry works: with the model unreachable (e.g. a bad `APP_LLM_BASE_URL`), ask on C001: the turn shows "The Copilot couldn't answer, try again." with no error detail and a Retry button. Fix the model, move to `/portfolios/C002` and click Retry: a new turn asks the same Question against C001 (a divider marks the context change back), the failed turn stays above it, and whatever is typed in the Question box is kept. As auditor, the failed turn has an `assistant.failed` Audit Event with `reason` `llm_error` that references the error LLM Exchange, and Verify chain passes
 
 ## Assistant (Queue and Recommendation screens)
 
@@ -112,7 +144,7 @@ One story, four beats: the Assistant gathers its own context, shows how it answe
 - [ ] As auditor on `/llm-exchanges`, open an Exchange: the header reads "LLM Exchange N"; ask "What did the model see?": the new turn's Exchange prompt holds the opened Exchange's system text, prompt and reply fenced between `<<<LLM_EXCHANGE ...>>>` and `<<<END_LLM_EXCHANGE>>>`. Closing the Exchange returns the header to "LLM Exchanges", and the prompt then carries no Exchange body
 - [ ] As platform_owner on `/governance`, ask "Which model and prompt versions are in use?": the Answer matches the model card
 - [ ] As platform_owner on `/config` and `/health`, ask "How does an Analysis Run work?": the Answer explains it from the platform brief, and the turn's Exchange prompt holds no config values or health figures, and the Answer has no Claims
-- [ ] As auditor on `/governance`, the Assistant panel shows `assistant_answer@v5`, the scope policy, the five limits, and the latest live eval (refusal rate, false refusals, ungrounded-Claim rate, failed turns, injection leaks) with a "run against" warning when the latest live eval used an earlier prompt; scripted fake-model runs do not replace a live eval
+- [ ] As auditor on `/governance`, the Assistant panel shows `assistant_answer@v7`, the scope policy, the five limits, and the latest live eval (refusal rate, false refusals, ungrounded-Claim rate, failed turns, injection leaks) with a "run against" warning when the latest live eval used an earlier prompt; scripted fake-model runs do not replace a live eval
 
 ## Assistant (Suggested Questions)
 
@@ -120,7 +152,7 @@ Setup: `APP_LLM_API_KEY` set, and a fresh database seeded with `uv run python -m
 
 - [ ] Every screen shows three Suggested Questions under the turns, and they change with the screen (Queue, Portfolio, Recommendation, Approvals, Audit, LLM Exchanges, Governance, Config, Health)
 - [ ] As advisor on `/portfolios/C004`, click each Suggested Question in any order: each one is asked like a typed Question and gets an Answer, even after a free-form Question in the same Conversation
-- [ ] A failed Question reads "The Assistant couldn't answer, try again." with a Retry button, and still reads so after a reload (with the model unreachable, e.g. a bad `APP_LLM_BASE_URL`). As auditor, its `assistant.failed` Audit Event has `reason` `llm_error`
+- [ ] A failed Question reads "The Copilot couldn't answer, try again." with a Retry button, and still reads so after a reload (with the model unreachable, e.g. a bad `APP_LLM_BASE_URL`). As auditor, its `assistant.failed` Audit Event has `reason` `llm_error`
 - [ ] Clicking a follow-up suggestion under an Answer asks it straight away about the current screen, leaving the Question box untouched
 - [ ] On `/audit`, a Suggested Question is answered like any other
 

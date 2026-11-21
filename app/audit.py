@@ -43,6 +43,8 @@ EVENT_TYPES = (
     "assistant.answered",
     "assistant.refused",
     "assistant.failed",
+    "assistant.approved",
+    "assistant.rejected",
 )
 
 GENESIS_HASH = "0" * 64
