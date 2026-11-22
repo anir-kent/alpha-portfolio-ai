@@ -10,7 +10,7 @@ The rules every component follows. Each subsection states the rule, where it is 
 
 ## 8.2 Audit recording
 
-**Rule.** Business evidence is written to one append-only, hash-chained audit trail through a single function; each captured LLM Trajectory is anchored by Exchange id and hash. Configuration changes are not audited, a no-Trade-Line tilt can lack an anchor (TD-03), and failed scoring can roll back its Exchanges (TD-04). Interrupted recording can leave incomplete evidence (TD-05). Nothing updates or deletes an Audit Event ([ADR-0002](../adr/0002-hash-chained-append-only-audit-log.md)).
+**Rule.** Business evidence is written to one append-only, hash-chained audit trail through a single function; each captured LLM Trajectory is anchored by Exchange id and hash. Configuration changes are not audited, a Rebalancing Agent Trajectory can lack its event if recording its outcome fails (TD-03). Interrupted recording can leave incomplete evidence (TD-05). Nothing updates or deletes an Audit Event ([ADR-0002](../adr/0002-hash-chained-append-only-audit-log.md)).
 
 [Detailed 8.2 audit recording implementation detail](appendices.md#e23-82-audit-recording-implementation-detail).
 

@@ -22,7 +22,7 @@ Addresses R-04/06 and scalability: durable run progress and a global run lease b
 
 ### RM-04 Complete and atomic audit evidence
 
-Addresses TD-03/04/05: independently durable Exchange capture, audit anchors for every tilt and atomic recording. Gate: failure injection leaves complete evidence and no actionable partial Recommendation. See the [detailed gate](appendices.md#e34-production-deployment-boundaries-and-rollout-gates) for risk links, owner and acceptance evidence.
+Addresses TD-03/05 (TD-04 is closed): audit anchors for every Rebalancing Agent Trajectory and atomic recording. Gate: failure injection leaves complete evidence and no actionable partial Recommendation. See the [detailed gate](appendices.md#e34-production-deployment-boundaries-and-rollout-gates) for risk links, owner and acceptance evidence.
 
 ### RM-05 External audit anchoring
 

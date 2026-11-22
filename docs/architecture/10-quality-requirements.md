@@ -12,7 +12,7 @@ Goals are ranked. When two conflict, the higher one wins. For example, an LLM Ex
 
 | Goal | Stimulus and response | Measure / limit |
 | --- | --- | --- |
-| Auditability | Alter an Audit Event or an anchored Exchange; `GET /api/audit/verify` checks hashes and lineage | `valid: false` names the first broken event. A privileged rewrite of the entire database still needs an external anchor (R-09). Capture gaps remain TD-03/04/05. |
+| Auditability | Alter an Audit Event or an anchored Exchange; `GET /api/audit/verify` checks hashes and lineage | `valid: false` names the first broken event. A privileged rewrite of the entire database still needs an external anchor (R-09). Capture gaps remain TD-03/05. |
 | Explainability | The model supplies an unsupported Claim; Grounding flags it and excludes it from the memo | Zero ungrounded Claims in the memo. Assistant free-form prose is not universally fact-checked. |
 | Human control / safety | A Recommendation needs approval tiers; the policy enforces Advisor, then Compliance on breach, then Committee at threshold | No route to Approved without every required human Decision; out-of-order Decisions receive 409 and wrong-role endpoint calls 403. Approved executes nothing. |
 | Data protection | Build Client identity from application records for a prompt or Screen Context | Representative fixture prompts contain zero stored Client names/emails, even for `client:pii` roles. Arbitrary Questions/history and Reports are not sanitized (§8.9). A stored Client full name/email in an Assistant reply fails the turn. |

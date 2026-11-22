@@ -33,8 +33,8 @@ This section lists the known gaps, so a reviewer does not have to find them. The
 | --- | --- | --- |
 | <a id="td-01"></a>TD-01 | No structured logging, metrics or tracing. | Medium |
 | <a id="td-02"></a>TD-02 | No frontend test runner. | Medium |
-| <a id="td-03"></a>TD-03 | An unanchored Research Tilt LLM Exchange. | Low |
-| <a id="td-04"></a>TD-04 | Research Tilt Exchanges are rolled back with a failed scoring phase. | Medium |
+| <a id="td-03"></a>TD-03 | A Rebalancing Agent Trajectory can lack its Audit Event when recording fails. | Low |
+| <a id="td-04"></a>TD-04 | Closed: Research Tilt Exchanges were rolled back with a failed scoring phase. | Closed |
 | <a id="td-05"></a>TD-05 | Analysis Run recording commits once per Audit Event | Medium |
 | <a id="td-06"></a>TD-06 | Closed: the recording key omitted the model. | Closed |
 | <a id="td-07"></a>TD-07 | Hand-written migrations | Low |

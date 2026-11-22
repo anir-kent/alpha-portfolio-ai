@@ -28,7 +28,7 @@ These are demonstrated capabilities, not measured productivity or investment-ret
 
 **Inspectable evidence.** A hash-chained audit trail links business events and model evidence for verification. The bounded read-only Assistant helps users inspect the platform through permission-checked lookups; it cannot change Recommendations or approve them. Server-side authorization and pseudonyms constrain access and prompt disclosure ([§4](04-solution-strategy.md), [§8.2](08-crosscutting-concepts.md#82-audit-recording), [§8.8–8.9](08-crosscutting-concepts.md#88-authentication-and-authorization)).
 
-“Everything is audited” is the governing principle, with documented gaps: failed scoring can discard Research Tilt Exchanges; a tilt producing no Trade Lines lacks an audit anchor; interrupted recording can leave incomplete evidence. The chain is tamper-evident, not externally immutable. These limitations remain explicit in [§11](11-risks-and-technical-debt.md) and drive roadmap evidence controls.
+“Everything is audited” is the governing principle, with documented gaps: a Rebalancing Agent Trajectory can lack its audit event if recording fails; interrupted recording can leave incomplete evidence. The chain is tamper-evident, not externally immutable. These limitations remain explicit in [§11](11-risks-and-technical-debt.md) and drive roadmap evidence controls.
 
 ## Roadmap headline
 
