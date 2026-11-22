@@ -655,6 +655,8 @@ def suggest_research_tilt(runtime: ToolRuntime[AssistantContext], client_id: str
         recommendation_id=rec.id,
         version=rec.version,
         tilt=tilt,
+        source=rec.source,
+        trajectory_id=rec.trajectory_id,
         insights=[
             TiltInsight(
                 id=i.id,
@@ -701,7 +703,13 @@ def propose_trade_lines(runtime: ToolRuntime[AssistantContext], client_id: str |
         total_value=rec.total_value,
         turnover_pct=rec.turnover_pct,
         trade_lines=rec.trade_lines,
+        realised_short_gain=rec.realised_short_gain,
+        realised_long_gain=rec.realised_long_gain,
+        total_cost=rec.total_cost,
         post_trade_drift=rec.post_trade_drift,
+        tilted_target=rec.tilted_target,
+        source=rec.source,
+        trajectory_id=rec.trajectory_id,
         link=f"/portfolios/{detail.portfolio_id}",
     )
     summary = f"{len(card.trade_lines)} trade lines, turnover {card.turnover_pct}%"

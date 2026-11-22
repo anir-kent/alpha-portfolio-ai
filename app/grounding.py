@@ -123,10 +123,20 @@ def plan_figures(
         "turnover_pct": turnover_pct,
         "trade_line_count": float(len(trade_lines)),
     }
+    for key, name in (
+        ("cost", "total_cost"),
+        ("realised_short_gain", "realised_short_gain"),
+        ("realised_long_gain", "realised_long_gain"),
+    ):
+        f[name] = round(
+            sum(line.get(key, 0.0) for line in trade_lines), 2
+        )  # the plan's totals, as its screen shows them
     for line in trade_lines:
         base = f"trade_line.{line['symbol']}"
-        for key in ("amount", "quantity", "pct_of_portfolio"):  # one symbol may trade in several Accounts
-            f[f"{base}.{key}"] = f.get(f"{base}.{key}", 0.0) + line[key]
+        for key in ("amount", "quantity", "pct_of_portfolio", "cost", "realised_short_gain", "realised_long_gain"):
+            f[f"{base}.{key}"] = f.get(f"{base}.{key}", 0.0) + line.get(
+                key, 0.0
+            )  # one symbol may trade in several Accounts
         f.setdefault(f"{base}.price", line["price"])
     f.update(drift_figures("post_trade_drift", post_trade_drift))
     if tilt_bound_pp is not None:  # what the agent's choices sized to and the engine allowed are engine-owned figures

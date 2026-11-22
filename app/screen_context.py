@@ -323,7 +323,12 @@ def _recommendation(
         "summary": rec.summary,
         "total_value": rec.total_value,
         "turnover_pct": rec.turnover_pct,
+        "source": rec.source,
         "trade_lines": lines,
+        "realised_short_gain": rec.realised_short_gain,
+        "realised_long_gain": rec.realised_long_gain,
+        "total_cost": rec.total_cost,
+        "tilted_target": rec.tilted_target,
         "post_trade_suitability": rec.suitability.model_dump(),
         "post_trade_drift": [d.model_dump() for d in rec.post_trade_drift],
         "approval": rec.approval.model_dump(),
@@ -515,6 +520,7 @@ def suggest_research_tilt(db: Session, card: "TiltCard", insights: list[InsightR
     data = {
         "recommendation_id": card.recommendation_id,
         "version": card.version,
+        "source": card.source,
         "research_tilt": {
             "status": card.tilt.status,
             "bound_pp": card.tilt.bound_pp,
@@ -548,7 +554,9 @@ def suggest_research_tilt(db: Session, card: "TiltCard", insights: list[InsightR
 def propose_trade_lines(db: Session, card: "TradeLinesCard") -> ScreenContext:
     """The Recommendation's Trade Lines (numbered as its screen numbers them) and the post-trade weights."""
     figures = _recommendation_figures(
-        db, card.recommendation_id, ("total_value", "turnover_pct", "trade_line", "post_trade_drift.")
+        db,
+        card.recommendation_id,
+        ("total_value", "turnover_pct", "total_cost", "realised_", "trade_line", "post_trade_drift."),
     )
     data = {
         "recommendation_id": card.recommendation_id,
@@ -556,7 +564,12 @@ def propose_trade_lines(db: Session, card: "TradeLinesCard") -> ScreenContext:
         "status": card.status,
         "total_value": card.total_value,
         "turnover_pct": card.turnover_pct,
+        "source": card.source,
         "trade_lines": [{"line": n, **line.model_dump()} for n, line in enumerate(card.trade_lines, start=1)],
+        "realised_short_gain": card.realised_short_gain,
+        "realised_long_gain": card.realised_long_gain,
+        "total_cost": card.total_cost,
+        "tilted_target": card.tilted_target,
         "post_trade_drift": [row.model_dump() for row in card.post_trade_drift],
     }
     return _function_context("propose_trade_lines", card.client_id, data, figures, _CARD_NOTE)

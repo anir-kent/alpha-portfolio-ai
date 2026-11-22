@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { api } from "./api/client";
 import { usePublishScreen } from "./copilotScreen";
 import { ExchangeDrawer } from "./ExchangeDrawer";
@@ -332,8 +332,14 @@ export function ExchangesPage({ permissions }: { permissions: string[] }) {
   const [form, setForm] = useState<Filters>(EMPTY);
   const [applied, setApplied] = useState<Filters>(EMPTY);
   const [limit, setLimit] = useState(PAGE);
+  const [params, setParams] = useSearchParams();
+  const trajectoryId = params.get("trajectory_id") || undefined; // set by the "Open agent Trajectory" links
   const [tail, setTail] = useState(false);
   const [live, setLive] = useState<Exchange[]>([]);
+  useEffect(() => {
+    setLive([]); // streamed rows and the page size belong to the previous filter
+    setLimit(PAGE);
+  }, [trajectoryId]);
   const [openId, setOpenId] = useState<number | null>(null);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
   const toggleGroup = (key: string) =>
@@ -348,7 +354,7 @@ export function ExchangesPage({ permissions }: { permissions: string[] }) {
     openId === null ? "LLM Exchanges" : `LLM Exchange ${openId}`,
   );
 
-  const listKey = ["llm-exchanges", applied, limit] as const;
+  const listKey = ["llm-exchanges", applied, trajectoryId, limit] as const;
   const list = useQuery({
     queryKey: listKey,
     queryFn: async () => {
@@ -358,6 +364,7 @@ export function ExchangesPage({ permissions }: { permissions: string[] }) {
             task: applied.task || undefined,
             prompt_version: applied.prompt_version || undefined,
             outcome: applied.outcome || undefined,
+            trajectory_id: trajectoryId,
             date_from: toIso(applied.date_from),
             date_to: toIsoEnd(applied.date_to),
             group: "trajectory",
@@ -374,7 +381,8 @@ export function ExchangesPage({ permissions }: { permissions: string[] }) {
   const state = useLiveTail(
     tail,
     (x) => {
-      if (matches(x, applied)) setLive((rows) => (rows.some((r) => r.id === x.id) ? rows : [x, ...rows]));
+      if (matches(x, applied) && (!trajectoryId || x.trajectory_id === trajectoryId))
+        setLive((rows) => (rows.some((r) => r.id === x.id) ? rows : [x, ...rows]));
     },
     () => qc.invalidateQueries({ queryKey: ["llm-exchanges"] }), // stream lost: refetch the list; streamed rows stay on screen
     () => qc.invalidateQueries({ queryKey: ["llm-exchanges"] }),
@@ -435,6 +443,15 @@ export function ExchangesPage({ permissions }: { permissions: string[] }) {
           </>
         }
       />
+
+      {trajectoryId && (
+        <p className="mb-3 flex flex-wrap items-center gap-2 text-ink-2" aria-label="Trajectory filter">
+          Showing one LLM Trajectory: <span className="mono">{trajectoryId}</span>
+          <button type="button" className="btn btn-sm" onClick={() => setParams({})}>
+            Show all Exchanges
+          </button>
+        </p>
+      )}
 
       <form
         className="panel mb-3 flex flex-wrap items-end gap-x-4 gap-y-2 px-3 py-2"
@@ -553,7 +570,7 @@ export function ExchangesPage({ permissions }: { permissions: string[] }) {
           </table>
           {rows.length === 0 && (
             <Empty>
-              {JSON.stringify(applied) === JSON.stringify(EMPTY)
+              {JSON.stringify(applied) === JSON.stringify(EMPTY) && !trajectoryId
                 ? "No LLM Exchanges recorded yet. Run an analysis and they will appear here."
                 : "No Exchanges match these filters."}
             </Empty>

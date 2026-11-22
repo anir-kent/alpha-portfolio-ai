@@ -4,7 +4,21 @@ import { api } from "./api/client";
 import type { components } from "./api/schema";
 import { ExchangeDrawer } from "./ExchangeDrawer";
 import { AskButton, usePublishScreen } from "./copilotScreen";
-import { Citations, DeltaBar, Drawer, Empty, Icon, Pill, RULE_TONE, minuteUtc, money, pp, type Tone } from "./ui";
+import {
+  Citations,
+  DeltaBar,
+  Drawer,
+  Empty,
+  FallbackMarker,
+  Icon,
+  Pill,
+  RULE_TONE,
+  TrajectoryLink,
+  minuteUtc,
+  money,
+  pp,
+  type Tone,
+} from "./ui";
 
 type Detail = components["schemas"]["PortfolioDetail"];
 type Rec = components["schemas"]["RecommendationOut"];
@@ -33,7 +47,7 @@ const STATUS_TONE: Record<Rec["status"], Tone> = {
 };
 
 /** Why a Trade Line exists: one leg per reason, kept through netting, so a leg may be on the line's other side. */
-function Reasons({ reasons }: { reasons: Reason[] }) {
+export function Reasons({ reasons }: { reasons: Reason[] }) {
   if (reasons.length === 0) return <span className="text-ink-3">Set by hand</span>;
   return (
     <ul className="space-y-0.5">
@@ -52,6 +66,16 @@ function Reasons({ reasons }: { reasons: Reason[] }) {
           {r.insight_ids.length > 0 && (
             <span className="mono text-ink-3">Insight {r.insight_ids.map((id) => `#${id}`).join(", ")}</span>
           )}
+          {r.choice && <span className="mono text-ink-3">{r.choice}</span>}
+          {r.claims.map((c) => (
+            <span key={`${c.insight_id}-${c.text}`} className="flex w-full flex-wrap items-center gap-1 text-ink-2">
+              {c.size && <Pill tone="mute">{c.size}</Pill>}
+              <Pill tone={c.grounded ? "pos" : "warn"} title={c.issues.join("; ")}>
+                {c.grounded ? "grounded" : "flagged"}
+              </Pill>
+              {c.text}
+            </span>
+          ))}
         </li>
       ))}
     </ul>
@@ -680,6 +704,8 @@ export function RecommendationPanel({ p, canDecide }: { p: Detail; canDecide: bo
                 turnover <span className="mono">{rec.turnover_pct.toFixed(1)}%</span> of{" "}
                 <span className="mono">{money(rec.total_value)}</span> · by {rec.created_by}
               </span>
+              <FallbackMarker source={rec.source} />
+              <TrajectoryLink trajectoryId={rec.trajectory_id} />
             </p>
             <p className="text-ink-2">{rec.summary}</p>
             <p className="text-ink-2">

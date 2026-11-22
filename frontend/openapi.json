@@ -6141,6 +6141,17 @@
                 "type": "null"
               }
             ]
+          },
+          "trajectory_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trajectory Id"
           }
         },
         "type": "object",
@@ -7245,6 +7256,26 @@
           "tilt": {
             "$ref": "#/components/schemas/TiltOut"
           },
+          "source": {
+            "type": "string",
+            "enum": [
+              "rule_based",
+              "agent",
+              "rule_based_fallback"
+            ],
+            "title": "Source"
+          },
+          "trajectory_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trajectory Id"
+          },
           "insights": {
             "items": {
               "$ref": "#/components/schemas/TiltInsight"
@@ -7263,6 +7294,8 @@
           "recommendation_id",
           "version",
           "tilt",
+          "source",
+          "trajectory_id",
           "insights",
           "link"
         ],
@@ -7748,12 +7781,58 @@
             "type": "array",
             "title": "Trade Lines"
           },
+          "realised_short_gain": {
+            "type": "number",
+            "title": "Realised Short Gain"
+          },
+          "realised_long_gain": {
+            "type": "number",
+            "title": "Realised Long Gain"
+          },
+          "total_cost": {
+            "type": "number",
+            "title": "Total Cost"
+          },
           "post_trade_drift": {
             "items": {
               "$ref": "#/components/schemas/ClassDriftOut"
             },
             "type": "array",
             "title": "Post Trade Drift"
+          },
+          "tilted_target": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tilted Target"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "rule_based",
+              "agent",
+              "rule_based_fallback"
+            ],
+            "title": "Source"
+          },
+          "trajectory_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trajectory Id"
           },
           "link": {
             "type": "string",
@@ -7770,7 +7849,13 @@
           "total_value",
           "turnover_pct",
           "trade_lines",
+          "realised_short_gain",
+          "realised_long_gain",
+          "total_cost",
           "post_trade_drift",
+          "tilted_target",
+          "source",
+          "trajectory_id",
           "link"
         ],
         "title": "TradeLinesCard",

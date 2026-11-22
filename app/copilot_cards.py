@@ -100,6 +100,8 @@ class TiltCard(BaseModel):
     recommendation_id: int
     version: int
     tilt: TiltOut
+    source: Literal["rule_based", "agent", "rule_based_fallback"]  # fallback: the agent failed
+    trajectory_id: str | None  # the agent's LLM Trajectory: an opaque id, its Exchanges are for llm:read
     insights: list[TiltInsight]  # empty for a role that may not read Insights
     link: str
 
@@ -115,8 +117,14 @@ class TradeLinesCard(BaseModel):
     run_id: int
     total_value: float
     turnover_pct: float
-    trade_lines: list[TradeLineOut]
-    post_trade_drift: list[ClassDriftOut]
+    trade_lines: list[TradeLineOut]  # each with its reasons, cost and realised gain
+    realised_short_gain: float
+    realised_long_gain: float
+    total_cost: float
+    post_trade_drift: list[ClassDriftOut]  # against the Target Allocation and, when tilted, the Tilted Target
+    tilted_target: dict[str, float] | None
+    source: Literal["rule_based", "agent", "rule_based_fallback"]  # fallback: the agent failed
+    trajectory_id: str | None  # the agent's LLM Trajectory: an opaque id, its Exchanges are for llm:read
     link: str
 
 

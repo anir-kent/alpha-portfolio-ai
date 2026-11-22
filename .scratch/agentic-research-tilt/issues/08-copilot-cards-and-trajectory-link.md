@@ -6,10 +6,10 @@ See spec: API and screens.
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The Suggest Research Tilt card shows choice, Claim status and allowed tilt per offered Insight
-- [ ] The Propose Trade Lines card shows reasons, both drift columns, cost and gain split
-- [ ] Screen Context figures match the cards and the Recommendation panel exactly
-- [ ] The panel and cards mark fallbacks and link to the Trajectory
-- [ ] Seam-1 tests check the cards' data and Screen Context figures against the stored Recommendation
+- [x] The Suggest Research Tilt card shows choice, Claim status and allowed tilt per offered Insight
+- [x] The Propose Trade Lines card shows reasons, both drift columns, cost and gain split
+- [x] Screen Context figures match the cards and the Recommendation panel exactly
+- [x] The panel and cards mark fallbacks and link to the Trajectory
+- [x] Seam-1 tests check the cards' data and Screen Context figures against the stored Recommendation

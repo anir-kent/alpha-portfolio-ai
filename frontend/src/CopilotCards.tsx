@@ -4,7 +4,8 @@ import { Link } from "react-router-dom";
 import { api } from "./api/client";
 import type { components } from "./api/schema";
 import { RunStepsPanel, useNow, useRunProgress } from "./RunAnalysisModal";
-import { DRIFT_TONE, LABEL_TONE, Pill, RULE_TONE } from "./ui";
+import { Reasons } from "./RecommendationPanel";
+import { DRIFT_TONE, FallbackMarker, LABEL_TONE, Pill, RULE_TONE, TrajectoryLink } from "./ui";
 
 type Schemas = components["schemas"];
 type DriftCard = Schemas["DriftCard"];
@@ -172,6 +173,10 @@ export function TiltCardView({ card }: { card: TiltCard }) {
       link={card.link}
       linkText="Open Portfolio"
     >
+      <p className="flex flex-wrap items-center gap-2">
+        <FallbackMarker source={card.source} />
+        <TrajectoryLink trajectoryId={card.trajectory_id} />
+      </p>
       {tilt.status === "failed" && (
         <p className="callout callout-warn">The tilt failed, so the plain Recommendation stands.</p>
       )}
@@ -182,6 +187,25 @@ export function TiltCardView({ card }: { card: TiltCard }) {
             sized <span className="mono">{e.sized_pp}</span> pp, allowed <span className="mono">{e.allowed_pp}</span> pp{" "}
             {e.clipped && <Pill tone="warn">clipped</Pill>}
             <p className="text-ink-3">{e.reason}</p>
+            {e.choices.length > 0 && (
+              <ul className="ml-4 space-y-1" aria-label={`Choices on ${e.subject}`}>
+                {e.choices.map((ch) => (
+                  <li key={ch.insight_id} className="flex flex-wrap items-center gap-1">
+                    <span className="mono text-ink-3">
+                      Insight #{ch.insight_id} · {ch.direction} · {ch.confidence}
+                    </span>
+                    <Pill tone={ch.size === "skip" ? "mute" : "info"}>{ch.size}</Pill>
+                    <span className="mono">{ch.pp} pp</span>
+                    {ch.claim && (
+                      <Pill tone={ch.claim.grounded ? "pos" : "warn"} title={ch.claim.issues.join("; ")}>
+                        {ch.claim.grounded ? "grounded" : "flagged"}
+                      </Pill>
+                    )}
+                    <span className="text-ink-2">{ch.claim?.text ?? ch.reason}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
           </li>
         ))}
       </ul>
@@ -209,6 +233,10 @@ export function TradeLinesCardView({ card }: { card: TradeLinesCard }) {
       link={card.link}
       linkText="Open Portfolio"
     >
+      <p className="flex flex-wrap items-center gap-2">
+        <FallbackMarker source={card.source} />
+        <TrajectoryLink trajectoryId={card.trajectory_id} />
+      </p>
       <table className="w-full text-left">
         <thead>
           <tr className="text-ink-3">
@@ -218,6 +246,9 @@ export function TradeLinesCardView({ card }: { card: TradeLinesCard }) {
             <th>Qty</th>
             <th>Amount</th>
             <th>% of Portfolio</th>
+            <th>Gain (short / long)</th>
+            <th>Est. cost</th>
+            <th>Why</th>
           </tr>
         </thead>
         <tbody>
@@ -231,10 +262,22 @@ export function TradeLinesCardView({ card }: { card: TradeLinesCard }) {
               <td className="mono">{l.quantity}</td>
               <td className="mono">{money(l.amount)}</td>
               <td className="mono">{l.pct_of_portfolio.toFixed(2)}</td>
+              <td className="mono">
+                {l.side === "sell" ? `${money(l.realised_short_gain)} / ${money(l.realised_long_gain)}` : "–"}
+              </td>
+              <td className="mono">{money(l.cost)}</td>
+              <td>
+                <Reasons reasons={l.reasons} />
+              </td>
             </tr>
           ))}
         </tbody>
       </table>
+      <p className="text-ink-2">
+        Realised gain on the sells: short-term <span className="mono">{money(card.realised_short_gain)}</span> ·
+        long-term <span className="mono">{money(card.realised_long_gain)}</span> · estimated cost{" "}
+        <span className="mono">{money(card.total_cost)}</span>
+      </p>
       <DriftTable rows={card.post_trade_drift} heading="Post-trade asset class" />
     </CardShell>
   );

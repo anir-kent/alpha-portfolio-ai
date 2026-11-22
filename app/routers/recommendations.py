@@ -181,6 +181,7 @@ class RecommendationOut(BaseModel):
         "rule_based", "agent", "rule_based_fallback"
     ]  # who chose the Trade Lines; fallback: the agent failed
     research: ResearchOut | None  # null when no approved Insight was in play
+    trajectory_id: str | None = None  # the agent run's LLM Trajectory: an opaque id, its Exchanges are for llm:read
 
 
 class VersionOut(BaseModel):
@@ -288,6 +289,7 @@ def to_out(r: RecommendationRow, cfg: Config, db: Session, user: User) -> Recomm
         post_trade_drift=json.loads(r.post_trade_drift_json),
         tilted_target=json.loads(r.tilted_target_json) if r.tilted_target_json else None,
         source=r.source,
+        trajectory_id=r.trajectory_id,
         approval=ApprovalOut(
             required_steps=p.required_steps,
             needs_compliance=p.needs_compliance,

@@ -1,4 +1,5 @@
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { api } from "./api/client";
@@ -21,6 +22,27 @@ export function Pill({ tone = "mute", children, title }: { tone?: Tone; children
     <span className={`pill pill-${tone}`} title={title}>
       {children}
     </span>
+  );
+}
+
+/** Who chose a Recommendation's Trade Lines: a fallback means the Rebalancing Agent failed and the rule-based plan stands. */
+export function FallbackMarker({ source }: { source: "rule_based" | "agent" | "rule_based_fallback" }) {
+  if (source !== "rule_based_fallback") return null;
+  return (
+    <Pill tone="warn" title="The Rebalancing Agent failed, so the rule-based Recommendation stands">
+      Rule-based fallback
+    </Pill>
+  );
+}
+
+/** Opens the agent's LLM Trajectory on the Exchanges page, for roles that may read LLM Exchanges. */
+export function TrajectoryLink({ trajectoryId }: { trajectoryId: string | null | undefined }) {
+  const me = useQueryClient().getQueryData<{ permissions?: string[] } | null>(["me"]);
+  if (!trajectoryId || !me?.permissions?.includes("llm:read")) return null;
+  return (
+    <Link className="btn btn-sm" to={`/llm-exchanges?trajectory_id=${encodeURIComponent(trajectoryId)}`}>
+      Open agent Trajectory
+    </Link>
   );
 }
 
