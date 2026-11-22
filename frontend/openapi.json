@@ -3215,6 +3215,16 @@
               "taxable_gain_pct": 15.0,
               "warn_ratio": 0.9
             }
+          },
+          "default_lot_method": {
+            "type": "string",
+            "enum": [
+              "hifo",
+              "fifo",
+              "long_term_first"
+            ],
+            "title": "Default Lot Method",
+            "default": "hifo"
           }
         },
         "type": "object",
@@ -3290,6 +3300,22 @@
                 "type": "null"
               }
             ]
+          },
+          "default_lot_method": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "hifo",
+                  "fifo",
+                  "long_term_first"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Lot Method"
           }
         },
         "type": "object",
@@ -4528,6 +4554,13 @@
           "cost_basis_per_unit": {
             "type": "number",
             "title": "Cost Basis Per Unit"
+          },
+          "lots": {
+            "items": {
+              "$ref": "#/components/schemas/TaxLotOut"
+            },
+            "type": "array",
+            "title": "Lots"
           }
         },
         "type": "object",
@@ -4542,7 +4575,8 @@
           "price",
           "market_value",
           "weight_pct",
-          "cost_basis_per_unit"
+          "cost_basis_per_unit",
+          "lots"
         ],
         "title": "HoldingOut"
       },
@@ -5734,6 +5768,14 @@
             "type": "array",
             "title": "Trade Lines"
           },
+          "realised_short_gain": {
+            "type": "number",
+            "title": "Realised Short Gain"
+          },
+          "realised_long_gain": {
+            "type": "number",
+            "title": "Realised Long Gain"
+          },
           "suitability": {
             "$ref": "#/components/schemas/PostTradeSuitability"
           },
@@ -5773,6 +5815,8 @@
           "total_value",
           "turnover_pct",
           "trade_lines",
+          "realised_short_gain",
+          "realised_long_gain",
           "suitability",
           "post_trade_drift",
           "approval",
@@ -6779,6 +6823,29 @@
         ],
         "title": "SummaryOut"
       },
+      "TaxLotOut": {
+        "properties": {
+          "acquired": {
+            "type": "string",
+            "title": "Acquired"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "cost_per_unit": {
+            "type": "number",
+            "title": "Cost Per Unit"
+          }
+        },
+        "type": "object",
+        "required": [
+          "acquired",
+          "quantity",
+          "cost_per_unit"
+        ],
+        "title": "TaxLotOut"
+      },
       "ThresholdsOut": {
         "properties": {
           "turnover_pct": {
@@ -7104,6 +7171,16 @@
             "type": "array",
             "title": "Reasons",
             "default": []
+          },
+          "realised_short_gain": {
+            "type": "number",
+            "title": "Realised Short Gain",
+            "default": 0.0
+          },
+          "realised_long_gain": {
+            "type": "number",
+            "title": "Realised Long Gain",
+            "default": 0.0
           }
         },
         "type": "object",

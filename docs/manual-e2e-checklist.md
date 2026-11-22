@@ -68,6 +68,8 @@ One story, four beats: the Assistant gathers its own context, shows how it answe
 - [ ] Approved research panel: approved Insights on what the Portfolio holds, each with a report-page citation
 - [ ] Proposed vs allowed Research Tilt (+-2 pp)
 - [ ] Trade Lines in % and currency
+- [ ] Each sell shows its realised gain split short-term / long-term (taxable accounts only; a tax-advantaged sell shows 0 / 0), and the Recommendation header shows the short- and long-term totals; a buy shows "–"
+- [ ] Holdings have 1 to 4 Tax Lots: via `GET /api/portfolios/C001` each Holding's `quantity` is its lots' sum and `cost_basis_per_unit` their average, with short- and long-term lots across the seed
 - [ ] Each Trade Line's "Why" column lists its reasons: a rebalance leg naming its Asset Class, a Research Tilt leg naming its subject and Insight ids; on C003 with an approved equity tilt, a bond buy shows both the bond rebalance buy and the equity tilt sell
 - [ ] A tilt that produced no trade (e.g. an approved Utilities underweight on C003, which holds no XLU) shows "no trade" with its cause in the Research Tilt table, and the summary does not list it as applied
 - [ ] Rationale cited; ungrounded claims flagged and kept out of the memo; memo present
@@ -190,6 +192,7 @@ Setup: `APP_ASSISTANT_QUESTION_MAX_CHARS=40`, `APP_ASSISTANT_QUESTIONS_PER_CONVE
 - [ ] Lineage: report passage -> insight -> tilt -> recommendation -> decisions
 - [ ] Verify chain reports OK
 - [ ] Governance: model card, prompt log, AI quality panel
+- [ ] Governance "Tax settings": the default lot method (HIFO by default) is read-only for the auditor and editable by the platform owner; after changing it and running an analysis, the run's recorded config (`analysis_runs.config_json`) shows the new `default_lot_method` and the sells' gain split changes accordingly
 - [ ] Governance capture health shows "Trajectories" (every pipeline call counts as one, each Assistant Answer as one) and "Turns using lookups" as a percentage with "N of M Assistant turns"; after one Question that makes a lookup and one that does not, it reads 50% and "1 of 2"
 - [ ] Adversarial fixtures (fabricated quote, wrong number, uncited call) flagged or blocked
 

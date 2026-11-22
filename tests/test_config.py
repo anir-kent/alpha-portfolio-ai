@@ -31,3 +31,11 @@ def test_invalid_values_are_rejected_without_changing_config(login):
     for body in bad:
         assert owner.patch("/api/config", json=body).status_code == 422, body
     assert owner.get("/api/config").json() == before
+
+
+def test_default_lot_method_is_hifo_editable_and_validated(login):
+    owner = login("platform_owner")
+    assert owner.get("/api/config").json()["default_lot_method"] == "hifo"
+    assert owner.patch("/api/config", json={"default_lot_method": "fifo"}).json()["default_lot_method"] == "fifo"
+    assert owner.patch("/api/config", json={"default_lot_method": "lifo"}).status_code == 422
+    assert owner.get("/api/config").json()["default_lot_method"] == "fifo"

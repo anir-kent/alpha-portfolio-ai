@@ -4,7 +4,7 @@ Pure: takes Holdings (the shape of `portfolio_view.holdings`), the Client's cont
 Rules never see the LLM. Each returns pass, warning or breach with rule ID and the numbers behind it. Because the input
 is just Holdings, a later ticket can evaluate a proposed post-trade Portfolio with the same call.
 
-Full tax-lot optimisation is out of scope: SR-07 only sums unrealised gains in taxable accounts.
+SR-07 is lot-aware: after trades it measures the gain on the Tax Lots sold, otherwise the unrealised gain in taxable accounts.
 """
 
 from collections import defaultdict
@@ -71,8 +71,14 @@ def _equity_share(rows: list[dict], total: float) -> float:
 
 
 def evaluate(
-    rows: list[dict], client: ClientContext, limits: SuitabilityLimits, market: MarketData
+    rows: list[dict],
+    client: ClientContext,
+    limits: SuitabilityLimits,
+    market: MarketData,
+    realised_gain: float | None = None,
 ) -> list[RuleResult]:
+    """`realised_gain`: for a post-trade evaluation, the gain on the Tax Lots the trades sell in taxable accounts (SR-07
+    uses it); without it SR-07 measures the unrealised gain on the Holdings."""
     total = sum(r["market_value"] for r in rows)
     pct = lambda v: v / total * 100 if total else 0.0  # noqa: E731
     wr = limits.warn_ratio
@@ -205,10 +211,16 @@ def evaluate(
         )
     )
 
-    # SR-07 taxable-gain warning (warning only; no tax-lot optimisation)
-    # Gains only: selling the winners realises them whatever losses sit elsewhere, so losses do not offset.
-    gain = sum(
-        max(0.0, r["price"] - r["cost_basis_per_unit"]) * r["quantity"] for r in rows if r["tax_status"] == "taxable"
+    # SR-07 taxable-gain warning (warning only). Gains only: selling the winners realises them whatever losses sit
+    # elsewhere, so losses do not offset. After trades it is the gain on the lots actually sold, else the unrealised gain.
+    gain = (
+        realised_gain
+        if realised_gain is not None
+        else sum(
+            max(0.0, r["price"] - r["cost_basis_per_unit"]) * r["quantity"]
+            for r in rows
+            if r["tax_status"] == "taxable"
+        )
     )
     gain_pct = pct(gain)
     g_status: Status = "warning" if gain_pct >= limits.taxable_gain_pct else "pass"
@@ -217,7 +229,8 @@ def evaluate(
             "SR-07",
             "Taxable-gain warning",
             g_status,
-            f"Unrealised gains (not netted against losses) in taxable accounts are {_r(gain_pct)}% of the Portfolio against a "
+            f"{'Gains on the Tax Lots sold' if realised_gain is not None else 'Unrealised gains'} (not netted against losses) "
+            f"in taxable accounts are {_r(gain_pct)}% of the Portfolio against a "
             f"{limits.taxable_gain_pct:g}% warning line ({g_status})",
             [Finding("taxable gains", _r(gain_pct), limits.taxable_gain_pct, g_status)],
         )

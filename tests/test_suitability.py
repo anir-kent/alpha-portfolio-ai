@@ -210,7 +210,7 @@ def test_suitability_is_readable_by_compliance_and_denied_to_roles_without_portf
 
 
 def test_taxable_gain_counts_gains_only_and_is_not_offset_by_losses(advisor, app):
-    from app.db import AccountRow, HoldingRow
+    from app.db import AccountRow, HoldingRow, TaxLotRow
 
     cid = PLANTED["overweight_energy"]
     with app.state.session_factory() as db:  # taxable equity at a 50% gain, every other taxable holding at a 50% loss
@@ -222,7 +222,8 @@ def test_taxable_gain_counts_gains_only_and_is_not_offset_by_losses(advisor, app
         }
         for h in db.scalars(select(HoldingRow).where(HoldingRow.account_id.in_(acct))):
             price = next(x["price"] for x in advisor.get(url(cid)).json()["holdings"] if x["symbol"] == h.symbol)
-            h.cost_basis_per_unit = price * (0.5 if h.symbol in ("XOM", "XLE", "SPY", "JNJ", "PG") else 2.0)
+            for lot in db.scalars(select(TaxLotRow).where(TaxLotRow.holding_id == h.id)):
+                lot.cost_per_unit = price * (0.5 if h.symbol in ("XOM", "XLE", "SPY", "JNJ", "PG") else 2.0)
         db.commit()
     body = advisor.get(url(cid)).json()
     taxable_equity_weight = sum(

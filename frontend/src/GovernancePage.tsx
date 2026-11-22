@@ -23,7 +23,71 @@ function Kpi({ label, value, sub, tone }: { label: string; value: string; sub?: 
 
 const GOVERNANCE_SCREEN = { kind: "governance", entity_ids: {}, selected_item: null } as const;
 
-export function GovernancePage({ canRunFixtures }: { canRunFixtures: boolean }) {
+const LOT_METHODS = [
+  { value: "hifo", label: "HIFO: highest cost first" },
+  { value: "fifo", label: "FIFO: oldest first" },
+  { value: "long_term_first", label: "Long-term first" },
+] as const;
+
+/** Policy settings: the default lot method a sell uses to consume Tax Lots. Only the Platform Owner can change it. */
+function TaxSettings({ canEdit }: { canEdit: boolean }) {
+  const qc = useQueryClient();
+  const cfg = useQuery({
+    queryKey: ["config"],
+    queryFn: async () => {
+      const { data, error } = await api.GET("/api/config");
+      if (error || !data) throw new Error("Could not load settings");
+      return data;
+    },
+  });
+  const save = useMutation({
+    mutationFn: async (method: (typeof LOT_METHODS)[number]["value"]) => {
+      const { data, error } = await api.PATCH("/api/config", { body: { default_lot_method: method } });
+      if (error || !data) throw new Error("Could not save the lot method");
+      return data;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["config"] }),
+  });
+  return (
+    <Panel title="Tax settings" label="Tax settings">
+      {cfg.isError ? (
+        <ErrorLine>{cfg.error.message}</ErrorLine>
+      ) : (
+        <div className="grid grid-cols-[11rem_1fr] items-center gap-y-1">
+          <label htmlFor="default-lot-method" className="text-ink-3">
+            Default lot method
+          </label>
+          <select
+            id="default-lot-method"
+            className="field max-w-xs"
+            value={cfg.data?.default_lot_method ?? ""}
+            disabled={!canEdit || !cfg.data || save.isPending}
+            onChange={(e) => save.mutate(e.target.value as (typeof LOT_METHODS)[number]["value"])}
+          >
+            {!cfg.data && <option value="">Loading…</option>}
+            {LOT_METHODS.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </select>
+          <p className="col-span-2 text-ink-3">
+            Which Tax Lots a sell consumes. Applies from the next Analysis Run and is recorded in its config.
+          </p>
+          {save.isError && <ErrorLine>{save.error.message}</ErrorLine>}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+export function GovernancePage({
+  canRunFixtures,
+  canEditSettings,
+}: {
+  canRunFixtures: boolean;
+  canEditSettings: boolean;
+}) {
   const qc = useQueryClient();
   usePublishScreen(GOVERNANCE_SCREEN, "Governance");
   const gov = useQuery({
@@ -193,6 +257,8 @@ export function GovernancePage({ canRunFixtures }: { canRunFixtures: boolean }) 
           />
         </div>
       </Panel>
+
+      <TaxSettings canEdit={canEditSettings} />
 
       <Panel
         title="Adversarial fixtures"

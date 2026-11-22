@@ -10,7 +10,7 @@ from datetime import date, timedelta
 
 from sqlalchemy import delete
 
-from app.db import AccountRow, ClientRow, HoldingRow, RestrictionRow, TargetRow
+from app.db import AccountRow, ClientRow, HoldingRow, RestrictionRow, TargetRow, TaxLotRow
 from app.market_data import MarketData
 
 DEFAULT_SEED = 20261102
@@ -186,9 +186,24 @@ def _random_weights(rng: random.Random, profile: str, market: MarketData, banned
     return weights
 
 
+def _lots(rng: random.Random, quantity: int, basis: float, today: date) -> list[tuple[str, int, float]]:
+    """1 to 4 Tax Lots (acquired, quantity, cost per unit) summing to `quantity`, dated over the last three years, whose
+    quantity-weighted average cost is `basis`."""
+    n = min(quantity, rng.randint(1, 4))
+    cuts = sorted(rng.sample(range(1, quantity), n - 1))
+    sizes = [b - a for a, b in zip([0, *cuts], [*cuts, quantity], strict=True)]
+    spread = [rng.uniform(0.7, 1.3) for _ in sizes]
+    scale = quantity / sum(size * m for size, m in zip(sizes, spread, strict=True))
+    return [
+        ((today - timedelta(days=rng.randint(5, 3 * 365))).isoformat(), size, round(basis * m * scale, 2))
+        for size, m in zip(sizes, spread, strict=True)
+    ]
+
+
 def seed_clients(session_factory, market: MarketData, seed: int = DEFAULT_SEED) -> None:
     """Replace all synthetic Client data with a deterministic set for this seed."""
     rng = random.Random(seed)
+    lot_rng = random.Random(f"{seed}-lots")  # its own stream, so the Holdings and their cost basis are as without lots
     today = date.fromisoformat(market.as_of[:10])
     planted_ids = list(PLANTED.values())
     clients, accounts, holdings, targets, restrictions = [], [], [], [], []
@@ -243,15 +258,21 @@ def seed_clients(session_factory, market: MarketData, seed: int = DEFAULT_SEED) 
         for sym, qty in _quantities(weights, total, market).items():
             account = acct_ids[rng.choice(tax_kinds)]
             basis = round(market.instrument(sym).price * rng.uniform(0.55, 1.10), 2)
-            holdings.append(HoldingRow(account_id=account, symbol=sym, quantity=qty, cost_basis_per_unit=basis))
+            holdings.append((HoldingRow(account_id=account, symbol=sym), _lots(lot_rng, qty, basis, today)))
 
     assert len(clients) == N_CLIENTS and all(p in {c.id for c in clients} for p in planted_ids)
     with session_factory() as db:
-        for m in (HoldingRow, AccountRow, RestrictionRow, TargetRow, ClientRow):
+        for m in (TaxLotRow, HoldingRow, AccountRow, RestrictionRow, TargetRow, ClientRow):
             db.execute(delete(m))
         db.add_all(clients + accounts + targets + restrictions)
         db.flush()
-        db.add_all(holdings)
+        db.add_all(h for h, _ in holdings)
+        db.flush()
+        db.add_all(
+            TaxLotRow(holding_id=h.id, acquired=acquired, quantity=qty, cost_per_unit=cost)
+            for h, lots in holdings
+            for acquired, qty, cost in lots
+        )
         db.commit()
 
 

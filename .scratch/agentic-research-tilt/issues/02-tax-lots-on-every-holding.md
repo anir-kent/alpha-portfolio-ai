@@ -6,12 +6,12 @@ See spec: Data (Tax Lots, taxable-gain Suitability Rule); The plan engine (Lots)
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Seeded Holdings have 1 to 4 dated Tax Lots summing to their quantity, with both short- and long-term lots present across the seed
-- [ ] Holding cost basis equals the lot average; existing screens show the same values as before for Holdings with one lot
-- [ ] Sells consume lots by the configured method; buys create a lot at the run's as-of date
-- [ ] Each sell's realised gain is split into short- and long-term; the totals appear on the Recommendation panel
-- [ ] The taxable-gain Suitability Rule evaluates the gain on the lots sold
-- [ ] The default lot method is editable on the Governance page and recorded in each run's config
-- [ ] Seam-2 tests cover HIFO, FIFO and long-term-first on mixed lots, and the holding-period boundary (more than one year is long-term)
+- [x] Seeded Holdings have 1 to 4 dated Tax Lots summing to their quantity, with both short- and long-term lots present across the seed
+- [x] Holding cost basis equals the lot average; existing screens show the same values as before for Holdings with one lot
+- [x] Sells consume lots by the configured method; buys create a lot at the run's as-of date
+- [x] Each sell's realised gain is split into short- and long-term; the totals appear on the Recommendation panel
+- [x] The taxable-gain Suitability Rule evaluates the gain on the lots sold
+- [x] The default lot method is editable on the Governance page and recorded in each run's config
+- [x] Seam-2 tests cover HIFO, FIFO and long-term-first on mixed lots, and the holding-period boundary (more than one year is long-term)

@@ -9,20 +9,32 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import AccountRow, HoldingRow
+from app.db import AccountRow, HoldingRow, TaxLotRow
 from app.market_data import MarketData
+from app.tax_lots import Lot, average_cost
 
 
 def holdings(db: Session, market: MarketData, client_id: str) -> list[dict]:
     """The Client's Holdings across all Accounts, valued at snapshot prices, largest first."""
-    rows = db.execute(
+    found = db.execute(
         select(HoldingRow, AccountRow)
         .join(AccountRow, HoldingRow.account_id == AccountRow.id)
         .where(AccountRow.client_id == client_id)
     )
+    rows = list(found)
+    lots: dict[int, list[Lot]] = defaultdict(list)
+    for x in db.scalars(
+        select(TaxLotRow)
+        .where(TaxLotRow.holding_id.in_([h.id for h, _ in rows]))
+        .order_by(TaxLotRow.acquired, TaxLotRow.id)
+    ):
+        lots[x.holding_id].append({"acquired": x.acquired, "quantity": x.quantity, "cost_per_unit": x.cost_per_unit})
     out: list[dict[str, Any]] = []
     for h, a in rows:
         inst = market.instrument(h.symbol)
+        quantity = sum(x["quantity"] for x in lots[h.id])
+        if quantity <= 0:
+            continue
         out.append(
             {
                 "symbol": h.symbol,
@@ -31,10 +43,11 @@ def holdings(db: Session, market: MarketData, client_id: str) -> list[dict]:
                 "kind": inst.kind,
                 "account_id": a.id,
                 "tax_status": a.tax_status,
-                "quantity": h.quantity,
+                "quantity": quantity,
                 "price": inst.price,
-                "market_value": h.quantity * inst.price,
-                "cost_basis_per_unit": h.cost_basis_per_unit,
+                "market_value": quantity * inst.price,
+                "cost_basis_per_unit": average_cost(lots[h.id]),
+                "lots": lots[h.id],
             }
         )
     out.sort(key=lambda r: (-r["market_value"], r["symbol"], r["account_id"]))

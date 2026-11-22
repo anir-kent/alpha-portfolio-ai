@@ -121,3 +121,13 @@ def test_denied_access_is_audited(login, seeded, app):  # noqa: F811
     with app.state.session_factory() as db:
         e = db.scalar(select(AuditEventRow).where(AuditEventRow.type == "access_denied"))
         assert e and "portfolio:read" in e.payload_json
+
+
+def test_holding_quantity_is_the_sum_of_its_lots_and_cost_basis_their_average(advisor):
+    for h in advisor.get(url(PLANTED["clean"])).json()["holdings"]:
+        lots = h["lots"]
+        assert 1 <= len(lots) <= 4
+        assert h["quantity"] == sum(x["quantity"] for x in lots)
+        assert h["cost_basis_per_unit"] == pytest.approx(
+            sum(x["quantity"] * x["cost_per_unit"] for x in lots) / h["quantity"]
+        )

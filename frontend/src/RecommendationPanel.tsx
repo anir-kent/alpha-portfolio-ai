@@ -56,6 +56,16 @@ function Reasons({ reasons }: { reasons: Reason[] }) {
   );
 }
 
+/** A realised gain split by holding period; a loss shows in the negative colour. */
+function Gains({ short, long }: { short: number; long: number }) {
+  const tone = (v: number) => (v < 0 ? "text-neg" : "");
+  return (
+    <span className="mono whitespace-nowrap">
+      <span className={tone(short)}>{money(short)}</span> / <span className={tone(long)}>{money(long)}</span>
+    </span>
+  );
+}
+
 /** The Trade Lines. Selecting one (numbered from 1, as the Copilot names them) points the Copilot at that line. */
 function Lines({
   rec,
@@ -79,6 +89,7 @@ function Lines({
           <th className="num">Qty</th>
           <th className="num">Amount</th>
           <th className="num">% of Portfolio</th>
+          <th className="num">Realised gain (short / long)</th>
           <th>Why</th>
         </tr>
       </thead>
@@ -110,6 +121,9 @@ function Lines({
                 />
                 {line.pct_of_portfolio.toFixed(2)}%
               </span>
+            </td>
+            <td className="num">
+              {line.side === "sell" ? <Gains short={line.realised_short_gain} long={line.realised_long_gain} /> : "–"}
             </td>
             <td>
               <Reasons reasons={line.reasons} />
@@ -628,6 +642,11 @@ export function RecommendationPanel({ p, canDecide }: { p: Detail; canDecide: bo
               </span>
             </p>
             <p className="text-ink-2">{rec.summary}</p>
+            <p className="text-ink-2">
+              Realised gain on the sells (taxable accounts): short-term{" "}
+              <span className="mono">{money(rec.realised_short_gain)}</span> · long-term{" "}
+              <span className="mono">{money(rec.realised_long_gain)}</span>
+            </p>
           </div>
           {(rec.status === "pending_advisor" ||
             rec.status === "pending_compliance" ||

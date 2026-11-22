@@ -4,6 +4,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy.orm import Session
 
 from app.db import ConfigRow
+from app.tax_lots import LotMethod
 
 PROFILES = ("conservative", "moderate", "growth", "aggressive")
 
@@ -84,6 +85,7 @@ class Config(BaseModel):
     sla_days: int = Field(default=30, gt=0)
     approval_thresholds: ApprovalThresholds = ApprovalThresholds(turnover_pct=15.0, trade_line_pct=10.0)
     suitability: SuitabilityLimits = SuitabilityLimits()
+    default_lot_method: LotMethod = "hifo"  # which Tax Lots a sell consumes
 
 
 class ConfigUpdate(BaseModel):
@@ -95,6 +97,7 @@ class ConfigUpdate(BaseModel):
     sla_days: int | None = Field(default=None, gt=0)
     approval_thresholds: ApprovalThresholds | None = None
     suitability: SuitabilityUpdate | None = None
+    default_lot_method: LotMethod | None = None
 
 
 def get_config(db: Session) -> Config:

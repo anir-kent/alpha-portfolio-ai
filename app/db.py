@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import DateTime, Engine, ForeignKey, String, Text, UniqueConstraint, create_engine, inspect, text
@@ -112,8 +112,17 @@ class HoldingRow(Base):
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
     account_id: Mapped[str] = mapped_column(ForeignKey("accounts.id"), index=True)
     symbol: Mapped[str] = mapped_column(String)
+
+
+class TaxLotRow(Base):
+    """One acquisition within a Holding. The Holding's quantity is the sum of its lots, its cost basis their average."""
+
+    __tablename__ = "tax_lots"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    holding_id: Mapped[int] = mapped_column(ForeignKey("holdings.id"), index=True)
+    acquired: Mapped[str] = mapped_column(String)  # ISO date
     quantity: Mapped[int] = mapped_column()
-    cost_basis_per_unit: Mapped[float] = mapped_column()
+    cost_per_unit: Mapped[float] = mapped_column()
 
 
 class TargetRow(Base):
@@ -426,6 +435,7 @@ def make_session_factory(url: str) -> sessionmaker:
             os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     engine = create_engine(url, **kwargs)
     Base.metadata.create_all(engine)
+    _move_holdings_to_tax_lots(engine)
     _add_run_outcome_columns(engine)
     _generalise_grounding_results(engine)
     _add_turn_columns(engine)
@@ -434,6 +444,25 @@ def make_session_factory(url: str) -> sessionmaker:
     _add_insight_chunk_id(engine)
     _make_narratives_append_only(engine)
     return sessionmaker(engine, expire_on_commit=False)
+
+
+def _move_holdings_to_tax_lots(engine: Engine) -> None:
+    """An existing database kept a quantity and cost basis on each Holding: afterwards each Holding has one Tax Lot with
+    those figures (acquired two years ago, as the old rows had no date) and the two columns are gone."""
+    with engine.begin() as conn:
+        if "quantity" not in {c["name"] for c in inspect(conn).get_columns("holdings")}:
+            return
+        acquired = (date.today() - timedelta(days=730)).isoformat()
+        conn.execute(
+            text(
+                "INSERT INTO tax_lots (holding_id, acquired, quantity, cost_per_unit) "
+                "SELECT id, :acquired, quantity, cost_basis_per_unit FROM holdings "
+                "WHERE id NOT IN (SELECT holding_id FROM tax_lots)"
+            ),
+            {"acquired": acquired},
+        )
+        conn.execute(text("ALTER TABLE holdings DROP COLUMN quantity"))
+        conn.execute(text("ALTER TABLE holdings DROP COLUMN cost_basis_per_unit"))
 
 
 def _make_narratives_append_only(engine: Engine) -> None:

@@ -42,6 +42,12 @@ class RestrictionOut(BaseModel):
     value: str
 
 
+class TaxLotOut(BaseModel):
+    acquired: str  # ISO date
+    quantity: int
+    cost_per_unit: float
+
+
 class HoldingOut(BaseModel):
     symbol: str
     name: str
@@ -53,7 +59,8 @@ class HoldingOut(BaseModel):
     price: float
     market_value: float
     weight_pct: float
-    cost_basis_per_unit: float
+    cost_basis_per_unit: float  # the average over its Tax Lots
+    lots: list[TaxLotOut]
 
 
 class SectorExposureOut(BaseModel):

@@ -331,6 +331,7 @@ The body retains the architectural decisions and review gates. These source-link
 | `suitability.horizon_short_equity_max_pct` | 40 |
 | `suitability.taxable_gain_pct` | 15 |
 | `suitability.warn_ratio` | 0.9 |
+| `default_lot_method` | hifo |
 
 <!-- END GENERATED: config-defaults -->
 

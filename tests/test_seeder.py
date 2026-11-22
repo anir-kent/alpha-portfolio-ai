@@ -3,7 +3,7 @@ from collections import defaultdict
 import pytest
 from sqlalchemy import select
 
-from app.db import AccountRow, ClientRow, HoldingRow, RestrictionRow, TargetRow, make_session_factory
+from app.db import AccountRow, ClientRow, HoldingRow, RestrictionRow, TargetRow, TaxLotRow, make_session_factory
 from app.market_data import GICS_SECTORS, MarketData
 from app.seeder import PLANTED, seed_clients
 from tests.test_market_data import LOOKTHROUGH, SNAPSHOT
@@ -28,7 +28,7 @@ def dump(sf):
                 tuple(getattr(r, c.name) for c in r.__table__.columns)
                 for r in db.scalars(select(m).order_by(*m.__mapper__.primary_key))
             ]
-            for m in (ClientRow, AccountRow, HoldingRow, TargetRow, RestrictionRow)
+            for m in (ClientRow, AccountRow, HoldingRow, TaxLotRow, TargetRow, RestrictionRow)
         ]
 
 
@@ -42,7 +42,8 @@ def portfolio(sf, md, client_id):
         ).all()
         values: defaultdict[str, float] = defaultdict(float)
         for h, _ in rows:
-            values[h.symbol] += h.quantity * md.instrument(h.symbol).price
+            quantity = sum(x.quantity for x in db.scalars(select(TaxLotRow).where(TaxLotRow.holding_id == h.id)))
+            values[h.symbol] += quantity * md.instrument(h.symbol).price
         target = {
             t.asset_class: t.weight for t in db.scalars(select(TargetRow).where(TargetRow.client_id == client_id))
         }
@@ -144,3 +145,20 @@ def test_clean_portfolio_is_on_target_diversified_and_unrestricted(sf, md):
     assert max(x for sym, x in v.items() if md.instrument(sym).asset_class == "equity") / t <= 0.10
     assert max(x for k, x in sector_weights(md, v, t).items() if k in GICS_SECTORS) <= 0.30
     assert not {val for kind, val in restr if kind == "instrument"} & set(v)
+
+
+def test_every_holding_has_one_to_four_dated_tax_lots_with_both_short_and_long_term_across_the_seed(sf, md):
+    from datetime import date, timedelta
+
+    seed_clients(sf, md)
+    today = date.fromisoformat(md.as_of[:10])
+    with sf() as db:
+        lots: defaultdict[int, list[TaxLotRow]] = defaultdict(list)
+        for x in db.scalars(select(TaxLotRow)):
+            lots[x.holding_id].append(x)
+        holdings = list(db.scalars(select(HoldingRow)))
+    assert holdings and all(1 <= len(lots[h.id]) <= 4 for h in holdings)
+    dates = [date.fromisoformat(x.acquired) for xs in lots.values() for x in xs]
+    assert all(today - timedelta(days=3 * 365) <= d < today for d in dates)
+    assert any(d > today - timedelta(days=365) for d in dates) and any(d < today - timedelta(days=366) for d in dates)
+    assert all(x.quantity > 0 and x.cost_per_unit > 0 for xs in lots.values() for x in xs)

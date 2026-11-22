@@ -317,3 +317,109 @@ def test_configured_tolerance_band_decides_who_gets_a_recommendation(advisor, lo
     assert owner.patch("/api/config", json={"tolerance_bands": wide}).status_code == 200
     run_and_wait(advisor)
     assert rec(advisor, PLANTED["cash_drag"]) is None and rec(advisor, PLANTED["overweight_energy"]) is None
+
+
+# --- Tax Lots: realised gain on sells, by lot method --------------------------------------------------------------
+
+
+def _split_sgov_lots(app, c, cid):
+    """Every SGOV holding of the Client gets two lots: the older half long-term at half the price, the rest
+    short-term at 90% of it. Returns the run's as-of date and the price."""
+    from datetime import date, timedelta
+
+    from app.db import AccountRow, HoldingRow, TaxLotRow
+
+    as_of = date.fromisoformat(c.get(url(cid)).json()["drift"]["as_of"][:10])
+    price = next(h["price"] for h in c.get(url(cid)).json()["holdings"] if h["symbol"] == "SGOV")
+    with app.state.session_factory() as db:
+        accounts = {a.id for a in db.scalars(select(AccountRow).where(AccountRow.client_id == cid))}
+        for h in db.scalars(select(HoldingRow).where(HoldingRow.symbol == "SGOV", HoldingRow.account_id.in_(accounts))):
+            lots = list(db.scalars(select(TaxLotRow).where(TaxLotRow.holding_id == h.id)))
+            quantity = sum(x.quantity for x in lots)
+            for x in lots:
+                db.delete(x)
+            old = quantity // 2
+            db.add_all(
+                [
+                    TaxLotRow(
+                        holding_id=h.id,
+                        acquired=(as_of - timedelta(days=800)).isoformat(),
+                        quantity=old,
+                        cost_per_unit=price * 0.5,
+                    ),
+                    TaxLotRow(
+                        holding_id=h.id,
+                        acquired=(as_of - timedelta(days=30)).isoformat(),
+                        quantity=quantity - old,
+                        cost_per_unit=price * 0.9,
+                    ),
+                ]
+            )
+        db.commit()
+    return as_of, price
+
+
+def _sell_gain(c, cid):
+    """The SGOV sell line, its account's tax status and its realised gains."""
+    r = rec(c, cid)
+    line = lines_by(r, "sell")["SGOV"]
+    held = next(
+        h for h in c.get(url(cid)).json()["holdings"] if h["symbol"] == "SGOV" and h["account_id"] == line["account_id"]
+    )
+    return r, line, held["tax_status"], held
+
+
+@pytest.mark.parametrize(
+    "method, short_first",
+    [("hifo", True), ("fifo", False), ("long_term_first", False)],
+)
+def test_sells_report_realised_gain_split_by_the_lot_method(advisor, login, app, method, short_first):
+    cid = PLANTED["cash_drag"]
+    _, price = _split_sgov_lots(app, advisor, cid)
+    assert login("platform_owner").patch("/api/config", json={"default_lot_method": method}).status_code == 200
+    run_and_wait(advisor)
+    from app.db import AnalysisRunRow
+
+    with app.state.session_factory() as db:
+        latest = db.scalars(select(AnalysisRunRow).order_by(AnalysisRunRow.id.desc())).first()
+        assert latest is not None and json.loads(latest.config_json)["default_lot_method"] == method
+    r, line, tax_status, held = _sell_gain(advisor, cid)
+    short_lot = next(x for x in held["lots"] if x["cost_per_unit"] == pytest.approx(price * 0.9))
+    long_lot = next(x for x in held["lots"] if x["cost_per_unit"] == pytest.approx(price * 0.5))
+    first, second = (short_lot, long_lot) if short_first else (long_lot, short_lot)
+    from_first = min(line["quantity"], first["quantity"])
+    from_second = line["quantity"] - from_first
+    gain = {first["cost_per_unit"]: from_first, second["cost_per_unit"]: from_second}
+    expect_short = gain[short_lot["cost_per_unit"]] * (price - short_lot["cost_per_unit"])
+    expect_long = gain[long_lot["cost_per_unit"]] * (price - long_lot["cost_per_unit"])
+    if tax_status == "taxable":
+        assert line["realised_short_gain"] == pytest.approx(expect_short, abs=0.05)
+        assert line["realised_long_gain"] == pytest.approx(expect_long, abs=0.05)
+    else:  # a sale in a tax-advantaged account realises no taxable gain
+        assert line["realised_short_gain"] == 0 and line["realised_long_gain"] == 0
+    assert r["realised_short_gain"] == pytest.approx(sum(x["realised_short_gain"] for x in r["trade_lines"]), abs=0.05)
+    assert r["realised_long_gain"] == pytest.approx(sum(x["realised_long_gain"] for x in r["trade_lines"]), abs=0.05)
+    assert all(x["realised_short_gain"] == 0 and x["realised_long_gain"] == 0 for x in lines_by(r, "buy").values())
+
+
+def test_taxable_gain_rule_uses_the_gain_on_the_lots_sold(advisor, app):
+    """With every SGOV lot at a gain, the post-trade SR-07 figure is the gain on the SGOV sold, not the Portfolio's
+    unrealised gain."""
+    cid = PLANTED["cash_drag"]
+    _split_sgov_lots(app, advisor, cid)
+    run_and_wait(advisor)
+    r, line, tax_status, _ = _sell_gain(advisor, cid)
+    sr07 = next(x for x in r["suitability"]["rules"] if x["rule_id"] == "SR-07")
+    finding = sr07["findings"][0]
+    gain = line["realised_short_gain"] + line["realised_long_gain"]
+    post_total = r[
+        "total_value"
+    ]  # buys and sells rebalance cash into bonds: total value is unchanged to within rounding
+    assert finding["actual"] == pytest.approx(gain / post_total * 100, abs=0.1)
+    assert "Tax Lots sold" in sr07["message"]
+
+
+def test_buys_create_a_lot_at_the_run_as_of_date_so_a_modification_reports_no_gain_on_them(advisor):
+    cid = PLANTED["cash_drag"]
+    r = rec(advisor, cid)
+    assert all(x["realised_short_gain"] == 0 for x in lines_by(r, "buy").values())

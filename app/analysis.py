@@ -171,6 +171,7 @@ def run_analysis(
                 cfg=cfg,
                 market=market,
                 drift=drift,
+                as_of=as_of,
                 tilt=tilt,
             )
             scored.append((c, s, components, drift.portfolio_drift_pp, suitability.overall(suit), suit_out, rec, tilt))

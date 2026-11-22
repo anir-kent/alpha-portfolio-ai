@@ -48,6 +48,8 @@ class TradeLineOut(BaseModel):
     amount: float
     pct_of_portfolio: float
     reasons: list[TradeLineReasonOut] = []  # empty only on a version an Advisor modified by hand
+    realised_short_gain: float = 0.0  # a sell's gain on short-term Tax Lots, taxable accounts only (net of losses)
+    realised_long_gain: float = 0.0
 
 
 class PostTradeSuitability(BaseModel):
@@ -135,6 +137,8 @@ class RecommendationOut(BaseModel):
     total_value: float
     turnover_pct: float
     trade_lines: list[TradeLineOut]
+    realised_short_gain: float  # the sells' realised gain in total, by holding period
+    realised_long_gain: float
     suitability: PostTradeSuitability
     post_trade_drift: list[ClassDriftOut]
     approval: ApprovalOut
@@ -223,6 +227,7 @@ def research_for(db: Session, rec_id: int, *, exchange_ids: bool = False) -> Res
 
 def to_out(r: RecommendationRow, cfg: Config, db: Session, user: User) -> RecommendationOut:
     p = approvals.plan(r, cfg)
+    lines = json.loads(r.trade_lines_json)
     return RecommendationOut(
         research=research_for(db, r.id, exchange_ids="llm:read" in PERMISSIONS[user.role]),
         id=r.id,
@@ -237,7 +242,9 @@ def to_out(r: RecommendationRow, cfg: Config, db: Session, user: User) -> Recomm
         summary=r.summary,
         total_value=r.total_value,
         turnover_pct=r.turnover_pct,
-        trade_lines=json.loads(r.trade_lines_json),
+        trade_lines=lines,
+        realised_short_gain=round(sum(x.get("realised_short_gain", 0.0) for x in lines), 2),
+        realised_long_gain=round(sum(x.get("realised_long_gain", 0.0) for x in lines), 2),
         suitability=PostTradeSuitability(status=r.suitability_status, rules=json.loads(r.suitability_json)),
         post_trade_drift=json.loads(r.post_trade_drift_json),
         approval=ApprovalOut(

@@ -370,7 +370,12 @@ function Shell({ username, role, permissions }: { username: string; role: string
             {permissions.includes("governance:read") && (
               <Route
                 path="/governance"
-                element={<GovernancePage canRunFixtures={permissions.includes("governance:run")} />}
+                element={
+                  <GovernancePage
+                    canRunFixtures={permissions.includes("governance:run")}
+                    canEditSettings={permissions.includes("config:write")}
+                  />
+                }
               />
             )}
             {permissions.includes("llm:read") && (

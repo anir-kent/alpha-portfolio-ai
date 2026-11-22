@@ -11,7 +11,7 @@ at every required step.
 
 import json
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import select
@@ -19,10 +19,20 @@ from sqlalchemy.orm import Session
 
 from app import approvals, audit, portfolio_view, rebalance, research_tilt, suitability
 from app.config_service import Config
-from app.db import AccountRow, AuditEventRow, ClientRow, DecisionRow, RecommendationRow, RestrictionRow, TargetRow
+from app.db import (
+    AccountRow,
+    AnalysisRunRow,
+    AuditEventRow,
+    ClientRow,
+    DecisionRow,
+    RecommendationRow,
+    RestrictionRow,
+    TargetRow,
+)
 from app.drift import compute_drift
 from app.market_data import MarketData
 from app.rebalance import TradeLine
+from app.tax_lots import Realised
 
 ENGINE = audit.Actor.system("rebalancing-engine")
 OPEN = ("pending_advisor", "pending_compliance", "pending_committee")  # a new analysis run supersedes these
@@ -71,13 +81,17 @@ def evaluate_lines(
     tax: dict[str, str],
     cfg: Config,
     market: MarketData,
+    as_of: date,
 ) -> Evaluation:
-    """Price the Trade Lines and run the Suitability Rules and drift on the post-trade Portfolio."""
+    """Price the Trade Lines and run the Suitability Rules and drift on the post-trade Portfolio. Sells consume Tax Lots
+    by the configured lot method, the holding period measured from `as_of`; each sell reports its realised gain."""
+    post, gains = rebalance.apply_with_gains(lines, rows, tax, market, as_of, cfg.default_lot_method)
     total = sum(r["market_value"] for r in rows)
     out: list[dict[str, Any]] = []
     for line in lines:
         inst = market.instrument(line.symbol)
         amount = line.quantity * inst.price
+        realised = gains.get((line.account_id, line.symbol), Realised())
         out.append(
             {
                 "account_id": line.account_id,
@@ -90,10 +104,11 @@ def evaluate_lines(
                 "amount": round(amount, 2),
                 "pct_of_portfolio": round(amount / total * 100, 2) if total else 0.0,
                 "reasons": [reason.as_dict() for reason in line.reasons],
+                "realised_short_gain": round(realised.short, 2),
+                "realised_long_gain": round(realised.long, 2),
             }
         )
     gross = sum(x["amount"] for x in out)
-    post = rebalance.apply(lines, rows, tax, market)
     post_total = sum(r["market_value"] for r in post)
     by_class: dict[str, float] = {}
     for r in post:
@@ -105,6 +120,7 @@ def evaluate_lines(
         suitability.ClientContext(client.risk_profile, client.horizon_years, client.liquidity_needs_pct, restrictions),
         cfg.suitability,
         market,
+        realised_gain=sum(g.gain for g in gains.values()),
     )
     return Evaluation(
         out,
@@ -185,6 +201,7 @@ def draft(
     cfg: Config,
     market: MarketData,
     drift,
+    as_of: date,
     tilt: "research_tilt.Assessment | None" = None,
 ) -> RecommendationRow | None:
     """Version 1 for a Portfolio outside tolerance, or None. Added to the session but not committed.
@@ -211,7 +228,7 @@ def draft(
     if not lines:
         return None
     if sector_tilts:
-        post = rebalance.apply(lines, rows, tax, market)
+        post = rebalance.apply(lines, rows, tax, market, as_of, cfg.default_lot_method)
         sleeve, sector_blocked = rebalance.sector_sleeve(
             post,
             sector_tilts,
@@ -224,7 +241,7 @@ def draft(
         blocked |= sector_blocked
     if usable is not None:
         usable.record_trades(lines, blocked)
-    ev = evaluate_lines(lines, rows, client, targets, restrictions, tax, cfg, market)
+    ev = evaluate_lines(lines, rows, client, targets, restrictions, tax, cfg, market, as_of)
     pre = [
         {
             "asset_class": d.asset_class,
@@ -352,7 +369,13 @@ def decide(
             rebalance.validate(lines, rows, set(tax), market)
         except ValueError as e:
             raise DecisionError(422, str(e)) from e
-        new_ev = evaluate_lines(lines, rows, client, targets, restrictions, tax, cfg, market)
+        run = db.get_one(AnalysisRunRow, rec.run_id)
+        # priced as the run was: its as-of date and the lot method in its recorded config
+        run_method = json.loads(run.config_json).get("default_lot_method", cfg.default_lot_method)
+        run_cfg = cfg.model_copy(update={"default_lot_method": run_method})
+        new_ev = evaluate_lines(
+            lines, rows, client, targets, restrictions, tax, run_cfg, market, date.fromisoformat(run.as_of)
+        )
         new = _row(rec.client_id, rec.run_id, rec.version + 1, rec, actor.name, "", new_ev)
         new.summary = f"Modified by {actor.name} from version {rec.version}: {rationale}"
         resulting = "superseded"

@@ -5,7 +5,8 @@ Pure and deterministic. A Portfolio is rebalanced only when some Asset Class is 
 - overweight classes are sold pro rata to the market value of their holdings;
 - underweight classes are bought pro rata across the class's existing non-restricted funds (never more of a single
   name), or the class's default fund when there is none.
-A class within 0.5 points of target is left alone. Quantities are whole units rounded down, so a little drift can remain. No tax-lot optimisation.
+A class within 0.5 points of target is left alone. Quantities are whole units rounded down, so a little drift can remain.
+Sells consume Tax Lots by a lot method (`apply`), which also reports the realised gain.
 
 Every Trade Line carries its reasons: one leg per cause (a rebalance towards an Asset Class's target, or a Research Tilt
 on a subject with its Insight ids). Netting (`merge`) keeps the legs of every line it nets, so a rebalance sell partly
@@ -14,10 +15,12 @@ offset by a tilt buy shows both.
 
 from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+from datetime import date
 from typing import Literal
 
 from app.drift import PortfolioDrift
 from app.market_data import Instrument, MarketData
+from app.tax_lots import LotMethod, Realised, average_cost, sell
 
 Side = Literal["buy", "sell"]
 ReasonKind = Literal["rebalance", "tilt"]
@@ -317,10 +320,32 @@ def validate(lines: list[TradeLine], rows: list[dict], accounts: set[str], marke
             )
 
 
-def apply(lines: list[TradeLine], rows: list[dict], tax_status: dict[str, str], market: MarketData) -> list[dict]:
-    """The Holdings after the Trade Lines, in the shape suitability.evaluate takes. New units carry a cost basis at price."""
-    out = [dict(r) for r in rows]
+def apply(
+    lines: list[TradeLine],
+    rows: list[dict],
+    tax_status: dict[str, str],
+    market: MarketData,
+    as_of: date,
+    method: LotMethod,
+) -> list[dict]:
+    """The Holdings after the Trade Lines, in the shape suitability.evaluate takes: sells consume Tax Lots by `method`,
+    a buy adds a lot at price dated `as_of`, and each Holding's quantity and cost basis follow its lots."""
+    return apply_with_gains(lines, rows, tax_status, market, as_of, method)[0]
+
+
+def apply_with_gains(
+    lines: list[TradeLine],
+    rows: list[dict],
+    tax_status: dict[str, str],
+    market: MarketData,
+    as_of: date,
+    method: LotMethod,
+) -> tuple[list[dict], dict[tuple[str, str], Realised]]:
+    """`apply`, and the gain each sell (keyed by account and symbol) realises. A sell in a tax-advantaged account
+    realises no taxable gain, so its entry is empty."""
+    out = [{**r, "lots": [dict(x) for x in r.get("lots", [])]} for r in rows]
     index = {(r["account_id"], r["symbol"]): r for r in out}
+    gains: dict[tuple[str, str], Realised] = {}
     for line in lines:
         inst = market.instrument(line.symbol)
         r = index.get((line.account_id, line.symbol))
@@ -336,15 +361,16 @@ def apply(lines: list[TradeLine], rows: list[dict], tax_status: dict[str, str], 
                 "price": inst.price,
                 "market_value": 0.0,
                 "cost_basis_per_unit": inst.price,
+                "lots": [],
             }
             out.append(r)
             index[(line.account_id, line.symbol)] = r
         if line.side == "buy":
-            r["cost_basis_per_unit"] = (r["quantity"] * r["cost_basis_per_unit"] + line.quantity * inst.price) / (
-                r["quantity"] + line.quantity
-            )
-            r["quantity"] += line.quantity
+            r["lots"].append({"acquired": as_of.isoformat(), "quantity": line.quantity, "cost_per_unit": inst.price})
         else:
-            r["quantity"] -= line.quantity
+            r["lots"], realised = sell(r["lots"], line.quantity, method, inst.price, as_of)
+            gains[(line.account_id, line.symbol)] = realised if r["tax_status"] == "taxable" else Realised()
+        r["quantity"] = sum(x["quantity"] for x in r["lots"])
+        r["cost_basis_per_unit"] = average_cost(r["lots"])
         r["market_value"] = r["quantity"] * r["price"]
-    return [r for r in out if r["quantity"] > 0]
+    return [r for r in out if r["quantity"] > 0], gains
