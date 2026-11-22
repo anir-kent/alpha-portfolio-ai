@@ -92,6 +92,9 @@ class Config(BaseModel):
     tilt_total_cap_multiple: float = Field(
         default=2.0, gt=0
     )  # the sum of |tilt| over subjects is at most this x the bound
+    tilt_trigger_pp: float = Field(
+        default=1.0, ge=0
+    )  # a Portfolio inside its bands gets a Recommendation only if its largest allowed |tilt| reaches this
     sla_days: int = Field(default=30, gt=0)
     approval_thresholds: ApprovalThresholds = ApprovalThresholds(turnover_pct=15.0, trade_line_pct=10.0)
     suitability: SuitabilityLimits = SuitabilityLimits()
@@ -129,6 +132,7 @@ class ConfigUpdate(BaseModel):
     tilt_confidence_pp: dict[str, float] | None = None
     tilt_bound_pp: dict[str, float] | None = None
     tilt_total_cap_multiple: float | None = Field(default=None, gt=0)
+    tilt_trigger_pp: float | None = Field(default=None, ge=0)
     sla_days: int | None = Field(default=None, gt=0)
     approval_thresholds: ApprovalThresholds | None = None
     suitability: SuitabilityUpdate | None = None

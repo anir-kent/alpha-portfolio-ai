@@ -37,7 +37,14 @@ from sqlalchemy.orm import Session
 
 from app import audit, grounding, plan_engine, portfolio_view, recommendations, reports, research_tilt
 from app.config_service import Config
-from app.db import AnalysisRunRow, AuditEventRow, InsightRow, RecommendationRow, RecommendationTiltRow
+from app.db import (
+    AnalysisRunRow,
+    AuditEventRow,
+    InsightRow,
+    PriorityResultRow,
+    RecommendationRow,
+    RecommendationTiltRow,
+)
 from app.drift import compute_drift
 from app.exchanges import ModelLlm
 from app.llm import LlmClient, LlmRequest, wire_schema
@@ -228,7 +235,8 @@ TOOL_ARGS = {t.name: t.args for t in TOOLS}
 class AgentSpec:
     """Everything one agent reads, gathered before it runs: the agent itself touches no database session."""
 
-    rec_id: int  # the rule-based Recommendation it may supersede
+    client_id: str
+    rec_id: int | None  # the rule-based Recommendation it may supersede; None for a Portfolio inside its bands
     inputs: plan_engine.PlanInputs  # its `insights` are transient copies of the approved Insights on held subjects
     budget: int
 
@@ -656,10 +664,49 @@ def _options_record(options: Options) -> dict:
     }
 
 
+def _record_no_action(
+    db: Session,
+    base: dict,
+    actor: audit.Actor,
+    parents: list[int],
+    scope: dict,
+    *,
+    why: str,
+    submission: Submission,
+    largest: float,
+    rule: RecommendationRow | None = None,
+) -> None:
+    """The `rebalancing_agent_ran` event of a plan that creates no Recommendation, with the agent's reasons: its Claim
+    for each Insight, and the engine's largest allowed tilt against the trigger."""
+    reasons = [
+        {"insight_id": i, "size": next(c.size for c in submission.choices.tilts if c.insight_id == i), "text": c.text}
+        for i, c in submission.claims.items()
+    ]
+    audit.record(
+        db,
+        "rebalancing_agent_ran",
+        actor,
+        {
+            **base,
+            "outcome": "no_action",
+            "fallback_reason": None,
+            "no_action_reason": why,
+            "largest_allowed_tilt_pp": largest,
+            "reasons": reasons,
+        },
+        parents=parents,
+        **({"recommendation_id": str(rule.id)} if rule else {}),
+        **scope,
+    )
+
+
 def conclude(db: Session, spec: AgentSpec, result: AgentResult, *, run_id: int) -> bool:
-    """Record one agent's outcome. Returns True when the rule-based Recommendation stands (a fallback)."""
-    rule = db.get_one(RecommendationRow, spec.rec_id)
-    scope = dict(portfolio_id=rule.client_id, client_id=rule.client_id)
+    """Record one agent's outcome. Returns True when the agent failed (a fallback): the rule-based Recommendation stands,
+    or, for a Portfolio inside its bands, there is none. For such a Portfolio a validated plan makes the first
+    Recommendation only when its largest allowed |tilt| reaches `tilt_trigger_pp`."""
+    rule = db.get_one(RecommendationRow, spec.rec_id) if spec.rec_id is not None else None
+    scope = dict(portfolio_id=spec.client_id, client_id=spec.client_id)
+    rule_scope = {"recommendation_id": str(rule.id)} if rule else {}
     actor = audit.Actor.system(AGENT.name, model=result.model, prompt_version=REBALANCING_AGENT.label)
     parents = _insight_event_ids(db, spec.inputs.insights)
     submission = result.run.submission if result.ending == "submitted" else None
@@ -680,7 +727,7 @@ def conclude(db: Session, spec: AgentSpec, result: AgentResult, *, run_id: int) 
             actor,
             {**base, "outcome": "fallback", "fallback_reason": reason},
             parents=parents,
-            recommendation_id=str(rule.id),
+            **rule_scope,
             **scope,
         )
         if result.run.rejections:  # rejected twice: the engine's verdict is on record too
@@ -690,9 +737,12 @@ def conclude(db: Session, spec: AgentSpec, result: AgentResult, *, run_id: int) 
                 PLAN_ENGINE,
                 {"status": "rejected", "rejection_reasons": result.run.rejections, "allowed_tilts": [], "options": {}},
                 parents=[ran],
-                recommendation_id=str(rule.id),
+                **rule_scope,
                 **scope,
             )
+        if rule is None:  # inside its bands: nothing to keep, and nothing to attach the failure to
+            db.commit()
+            return True
         rule.source, rule.trajectory_id = "rule_based_fallback", result.trajectory_id
         db.add(
             RecommendationTiltRow(
@@ -710,26 +760,36 @@ def conclude(db: Session, spec: AgentSpec, result: AgentResult, *, run_id: int) 
         return True
 
     ev = submission.evaluation
+    largest = max((abs(e.allowed_pp) for e in ev.tilt_entries), default=0.0)
+    trigger = spec.inputs.cfg.tilt_trigger_pp
+    if rule is None and largest < trigger - 1e-9:  # inside its bands, and the tilt is too small to act on
+        why = f"the largest allowed tilt is {largest:.2f} pp, below the {trigger:.2f} pp trigger"
+        _record_no_action(db, base, actor, parents, scope, why=why, submission=submission, largest=largest)
+        db.commit()
+        return False
     if not ev.lines:  # "no action" with nothing to trade: valid, and the rule-based Recommendation is all there is
-        audit.record(
+        _record_no_action(
             db,
-            "rebalancing_agent_ran",
+            base,
             actor,
-            {**base, "outcome": "no_action", "fallback_reason": None},
-            parents=parents,
-            recommendation_id=str(rule.id),
-            **scope,
+            parents,
+            scope,
+            why="the plan has nothing to trade",
+            submission=submission,
+            largest=largest,
+            rule=rule,
         )
-        rule.trajectory_id = result.trajectory_id
+        if rule is not None:
+            rule.trajectory_id = result.trajectory_id
         db.commit()
         return False
     research_tilt.record_trades(ev.tilt_entries, ev.lines, ev.blocked)
     entries = research_tilt.entry_dicts(ev.tilt_entries)
     no_action = not any(e["allowed_pp"] for e in entries) and not submission.options.used()
     new = recommendations.version_row(
-        rule.client_id,
-        rule.run_id,
-        rule.version + 1,
+        spec.client_id,
+        run_id,
+        rule.version + 1 if rule else 1,
         rule,
         AGENT.name,
         recommendations.summarise(recommendations.pre_trade_drift(ev.drift_vs_target), ev.priced, ev.tilt_entries),
@@ -740,7 +800,7 @@ def conclude(db: Session, spec: AgentSpec, result: AgentResult, *, run_id: int) 
     )
     db.add(new)
     db.flush()
-    new.root_id = rule.root_id
+    new.root_id = rule.root_id if rule else new.id
     scope_new = {**scope, "recommendation_id": str(new.id)}
     ran = audit.record(
         db,
@@ -807,9 +867,14 @@ def conclude(db: Session, spec: AgentSpec, result: AgentResult, *, run_id: int) 
     new.trade_lines_json = json.dumps(_with_justifications(json.loads(new.trade_lines_json), by_insight, by_tax_choice))
     tilt_row = db.get_one(RecommendationTiltRow, new.id)
     tilt_row.entries_json = json.dumps(entries)
-    recommendations.supersede(
-        db, [rule.id], AGENT, "The Rebalancing Agent's validated plan replaced this Recommendation", parents=[validated]
-    )
+    if rule is not None:
+        recommendations.supersede(
+            db,
+            [rule.id],
+            AGENT,
+            "The Rebalancing Agent's validated plan replaced this Recommendation",
+            parents=[validated],
+        )
     recommendations.audit_draft(db, new, parents=[ran, validated])
     db.commit()
     return False
@@ -819,17 +884,23 @@ def conclude(db: Session, spec: AgentSpec, result: AgentResult, *, run_id: int) 
 
 
 def eligible(db: Session, run_id: int, market: MarketData, cfg: Config, as_of: date) -> list[AgentSpec]:
-    """One spec per rule-based Recommendation of the run (a Portfolio outside tolerance) whose Portfolio holds a subject
-    with an approved Insight. Inputs are copied out of the session: an agent reads no database."""
+    """One spec per Portfolio of the run that holds a subject with an approved Insight: those with a rule-based
+    Recommendation (outside tolerance) and those without one (inside their bands). Inputs are copied out of the session:
+    an agent reads no database."""
     approved = reports.approved_insights(db)
+    rule_based = {
+        rec.client_id: rec.id
+        for rec in db.scalars(
+            select(RecommendationRow)
+            .where(RecommendationRow.run_id == run_id, RecommendationRow.status.in_(recommendations.OPEN))
+            .order_by(RecommendationRow.id)
+        )
+    }
+    scored = db.scalars(select(PriorityResultRow.client_id).where(PriorityResultRow.run_id == run_id)).all()
     specs = []
-    for rec in db.scalars(
-        select(RecommendationRow)
-        .where(RecommendationRow.run_id == run_id, RecommendationRow.status.in_(recommendations.OPEN))
-        .order_by(RecommendationRow.id)
-    ):
-        client, targets, restrictions, tax = recommendations.client_inputs(db, rec.client_id)
-        rows = portfolio_view.holdings(db, market, rec.client_id)
+    for client_id in sorted({*rule_based, *scored}):
+        client, targets, restrictions, tax = recommendations.client_inputs(db, client_id)
+        rows = portfolio_view.holdings(db, market, client_id)
         offered = research_tilt.offered(approved, research_tilt.exposures(rows, market))
         if not offered:
             continue
@@ -848,7 +919,7 @@ def eligible(db: Session, run_id: int, market: MarketData, cfg: Config, as_of: d
             for i in offered
         ]
         inputs = recommendations.plan_inputs(client, rows, targets, restrictions, tax, cfg, market, as_of, copies)
-        specs.append(AgentSpec(rec.id, inputs, cfg.agent_request_budget))
+        specs.append(AgentSpec(client_id, rule_based.get(client_id), inputs, cfg.agent_request_budget))
     return specs
 
 

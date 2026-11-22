@@ -113,6 +113,18 @@ def test_inside_the_bands_there_is_nothing_to_do():
     assert evaluate(inputs(rows)).lines == []
 
 
+def test_inside_the_bands_an_allowed_tilt_trades_only_the_tilt_and_leaves_the_drift_inside_the_bands_alone():
+    rows = [holding("SPY", "T", lot(740)), holding("AGG", "A", lot(3638)), holding("SGOV", "A", lot(985, 100.0))]
+    ins = [insight(1, "equity", "positive", "medium")]  # 1.0 pp of about $1M, drifted slightly off target
+    ev = evaluate(inputs(rows, insights=ins), Choices(tilts=(Choice(insight_id=1, size="full", reason="r"),)))
+    buys, sells = by_symbol(ev, "buy"), by_symbol(ev, "sell")
+    total = sum(r["market_value"] for r in rows)
+    assert list(buys) == ["SPY"] and set(sells) <= {"AGG", "SGOV"}  # the other classes absorb the tilt
+    assert buys["SPY"].quantity * MARKET.instrument("SPY").price == pytest.approx(0.01 * total, rel=0.05)
+    assert {r.kind for x in ev.lines for r in x.reasons} == {"tilt"}  # no rebalance leg: the in-band drift is untouched
+    assert not ev.validation_errors
+
+
 # --- lot methods ---------------------------------------------------------------------------------------------------------
 
 

@@ -9,7 +9,7 @@ import json
 import pytest
 from sqlalchemy import select
 
-from app.db import AuditEventRow, HoldingRow, LlmExchangeRow, RecommendationRow, TaxLotRow
+from app.db import AnalysisRunRow, AuditEventRow, HoldingRow, LlmExchangeRow, RecommendationRow, TaxLotRow
 from tests.fake_chat import ChatRequest, call
 from tests.runs import start_and_wait
 from tests.test_ai_recommendations import ai, audit_events, claim_for, equity_buy_pct, scripted_agent, tilt_for  # noqa: F401
@@ -516,3 +516,90 @@ def test_an_option_given_twice_for_the_same_target_is_rejected(app, ai):
     _, rec = run_c003(ai)
     (validated,) = audit_events(app, rec["id"], "rebalancing_plan_validated")
     assert "given more than once" in json.loads(validated.payload_json)["rejection_reasons"][0][0]
+
+
+# --- Portfolios inside their bands: a tilt alone can create a Recommendation ------------------------------------------
+#
+# C001 (growth, bound 2.0 pp) is inside its bands, so the run drafts no rule-based Recommendation for it. A full tilt on the
+# medium-confidence equity Insight sizes to 1.0 pp, a half tilt to 0.5 pp; the trigger default is 1.0 pp.
+
+
+def c001(ai):
+    return ai.advisor.get(url("C001")).json()["recommendation"]
+
+
+def agent_events(app, client_id, *types):
+    with app.state.session_factory() as db:
+        return [
+            json.loads(e.payload_json)
+            for e in db.scalars(
+                select(AuditEventRow).where(AuditEventRow.client_id == client_id, AuditEventRow.type.in_(types))
+            )
+        ]
+
+
+def test_an_in_band_portfolio_with_a_tilt_at_the_trigger_gets_its_first_recommendation(app, ai):
+    ai.approve("equity")
+    tilt_for(ai, equity="full")
+    snapshot, _ = run_c003(ai)
+    rec = c001(ai)
+    assert rec["source"] == "agent" and rec["version"] == 1 and rec["parent_id"] is None
+    assert rec["status"] == "pending_advisor" and rec["run_id"] == snapshot["run_id"]
+    assert equity_buy_pct(rec) > 0 and rec["research"]["tilt"]["status"] == "ok"
+    assert versions(app, "C001") == [(1, "pending_advisor", "agent", None, rec["id"])]
+    (ran,) = audit_events(app, rec["id"], "rebalancing_agent_ran")
+    assert json.loads(ran.payload_json)["outcome"] == "submitted"
+    assert audit_events(app, rec["id"], "rebalancing_plan_validated", "recommendation_drafted")
+
+
+def test_a_tilt_below_the_trigger_is_no_action_with_the_agents_reasons_and_no_recommendation(app, ai):
+    ai.approve("equity")
+    tilt_for(ai, equity="half")
+    snapshot, _ = run_c003(ai)
+    assert c001(ai) is None and versions(app, "C001") == []
+    (ran,) = agent_events(app, "C001", "rebalancing_agent_ran")
+    assert ran["outcome"] == "no_action" and ran["largest_allowed_tilt_pp"] == 0.5
+    assert "trigger" in ran["no_action_reason"] and ran["reasons"][0]["size"] == "half" and ran["reasons"][0]["text"]
+    step = agent_step(snapshot)
+    assert step["outcome"] == "done" and step["fallbacks"] == 0
+
+
+def test_skipping_every_insight_is_no_action_for_an_in_band_portfolio(app, ai):
+    ai.approve("equity")
+    tilt_for(ai, equity="skip")
+    run_c003(ai)
+    assert c001(ai) is None and versions(app, "C001") == []
+    (ran,) = agent_events(app, "C001", "rebalancing_agent_ran")
+    assert ran["outcome"] == "no_action" and ran["largest_allowed_tilt_pp"] == 0 and ran["reasons"][0]["size"] == "skip"
+
+
+def test_a_failing_agent_for_an_in_band_portfolio_makes_no_recommendation_and_counts_as_a_fallback(app, ai):
+    ai.approve("equity")
+    ai.stub.agent = lambda request: ConnectionError("provider unavailable")
+    snapshot, rec = run_c003(ai)
+    assert c001(ai) is None and versions(app, "C001") == []
+    (ran,) = agent_events(app, "C001", "rebalancing_agent_ran")
+    assert ran["outcome"] == "fallback" and "provider unavailable" in ran["fallback_reason"]
+    step = agent_step(snapshot)
+    assert step["fallbacks"] == step["total"] > 1 and rec["source"] == "rule_based_fallback"
+
+
+def test_only_in_band_portfolios_holding_a_subject_with_an_approved_insight_are_given_an_agent(app, ai):
+    tilt_for(ai, equity="full")
+    snapshot, _ = run_c003(ai)  # no Insight approved: no agent at all
+    assert agent_step(snapshot)["total"] == 0 and versions(app, "C001") == []
+
+
+def test_the_trigger_is_a_governance_setting_recorded_in_the_runs_config(app, ai, login):
+    ai.approve("equity")
+    owner = login("platform_owner")
+    assert owner.get("/api/config").json()["tilt_trigger_pp"] == 1.0
+    assert owner.patch("/api/config", json={"tilt_trigger_pp": -1}).status_code == 422
+    assert login("advisor").patch("/api/config", json={"tilt_trigger_pp": 2}).status_code == 403
+    assert owner.patch("/api/config", json={"tilt_trigger_pp": 2.0}).json()["tilt_trigger_pp"] == 2.0
+    tilt_for(ai, equity="full")  # 1.0 pp is now below the trigger
+    snapshot, _ = run_c003(ai)
+    assert c001(ai) is None
+    with app.state.session_factory() as db:
+        run = db.get_one(AnalysisRunRow, snapshot["run_id"])
+        assert json.loads(run.config_json)["tilt_trigger_pp"] == 2.0

@@ -6,7 +6,7 @@ See spec: Shape and placement; The plan engine (Trigger).
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] Eligibility includes in-band Portfolios that hold a subject with a relevant approved Insight, and only those
 - [ ] At or above the trigger, a validated plan creates a Recommendation; below it, the outcome is "no action" with reasons, audited, and no Recommendation

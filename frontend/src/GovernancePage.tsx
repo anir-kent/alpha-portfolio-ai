@@ -104,6 +104,9 @@ function TiltSettings({ canEdit }: { canEdit: boolean }) {
           {field("tilt-cap", "Total cap (× bound)", c?.tilt_total_cap_multiple, (v) => ({
             tilt_total_cap_multiple: v ?? undefined,
           }))}
+          {field("tilt-trigger", "Tilt trigger inside bands (pp)", c?.tilt_trigger_pp, (v) => ({
+            tilt_trigger_pp: v ?? undefined,
+          }))}
           <p className="col-span-2 text-ink-3">
             The AI chooses skip, half or full per Insight; the engine sizes it from these figures. Applies from the next
             Analysis Run and is recorded in its config.

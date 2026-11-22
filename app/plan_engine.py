@@ -237,7 +237,7 @@ def evaluate(inp: PlanInputs, choices: Choices = Choices()) -> PlanEvaluation:  
     )
     lines = _redirect_buys(lines, choices.buy_account, inp.tax, errors)
     default = cfg.default_lot_method
-    if sector_tilts and lines:
+    if sector_tilts:
         post = rebalance.apply(lines, rows, inp.tax, market, inp.as_of, default)
         sleeve, sector_blocked = rebalance.sector_sleeve(
             post, sector_tilts, restricted, restricted_sectors, market, total

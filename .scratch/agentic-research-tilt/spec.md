@@ -8,7 +8,7 @@ Vocabulary follows `GLOSSARY.md`, in particular **Rebalancing Agent**, **Rebalan
 
 An Advisor looking at a Recommendation cannot tell why it holds these Trade Lines and not others. The research behind it is thin and its logic is close to a placeholder:
 
-- A Research Tilt can never cause a trade on its own. A Portfolio gets Trade Lines only when an Asset Class is already in breach of its Tolerance Band, so approved research only changes *where* a breached Portfolio rebalances to.
+- A Research Tilt alone can cause a trade only when it is material: a Portfolio inside its Tolerance Bands gets Trade Lines only if its largest allowed |tilt| reaches `tilt_trigger_pp`, and then only the tilt trades. Otherwise a Portfolio gets Trade Lines only when an Asset Class is in breach of its Tolerance Band, and approved research changes *where* it rebalances to.
 - The LLM picks a tilt size freely, as a number, in one call. The Insight's confidence is shown to it but ignored by the engine.
 - The LLM is shown every approved Insight, including ones on sectors the Portfolio does not hold, and a positive tilt on an unheld sector can buy into it. The priority score counts Opportunity only on held sectors, so the score and the trades can disagree.
 - Trade Lines are built by one fixed rule: every class moves all the way to target, sells pro rata, whole units. There are no Tax Lots, no short- or long-term gains, no cost estimate, no minimum trade size and no choice of account.

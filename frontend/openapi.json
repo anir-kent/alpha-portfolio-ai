@@ -3253,6 +3253,12 @@
             "title": "Tilt Total Cap Multiple",
             "default": 2.0
           },
+          "tilt_trigger_pp": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Tilt Trigger Pp",
+            "default": 1.0
+          },
           "sla_days": {
             "type": "integer",
             "exclusiveMinimum": 0.0,
@@ -3423,6 +3429,18 @@
               }
             ],
             "title": "Tilt Total Cap Multiple"
+          },
+          "tilt_trigger_pp": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tilt Trigger Pp"
           },
           "sla_days": {
             "anyOf": [

@@ -92,13 +92,16 @@ def plan(
     min_trade: float = 0.0,
     partial_gap: Mapping[str, float] | None = None,
 ) -> list[TradeLine]:
-    """Trade Lines for a Portfolio outside tolerance; empty when it is within its Tolerance Bands. Each class moves to
+    """Trade Lines for a Portfolio outside tolerance, or inside its bands with an Asset-Class tilt (then only the tilt
+    trades: each class moves by its shift from the Target Allocation, and its drift inside the bands is left alone);
+    empty when it is within its Tolerance Bands with no tilt. Each class moves to
     `tilted_target` (`targets` when there is no tilt), or for a class in `partial_gap` stops that fraction of the Portfolio
     short of it (and does not move at all once it is already within the gap). Every line carries its legs: the rebalance
     from actual to `targets`, and one leg per Asset-Class tilt in `tilts` for the move from `targets` to `tilted_target`.
     `tax` is the tax status of every account, for placing buys; `min_trade` (currency) decides when a rebalance leg
     stands alone beside a tilt's."""
-    if not outside_tolerance(drift):
+    in_band = not outside_tolerance(drift)
+    if in_band and not tilts:
         return []
     aim = tilted_target if tilted_target is not None else targets
     accounts = dict(tax) if tax is not None else {r["account_id"]: r["tax_status"] for r in rows}
@@ -108,10 +111,11 @@ def plan(
     for cls in sorted({r["asset_class"] for r in rows} | set(aim)):
         members = [r for r in rows if r["asset_class"] == cls]
         value = sum(r["market_value"] for r in members)
-        full = aim.get(cls, 0.0) * total - value
+        full = (aim.get(cls, 0.0) - targets.get(cls, 0.0)) * total if in_band else aim.get(cls, 0.0) * total - value
         if abs(full) < total * _EPS:
             continue
-        shares = _leg_shares(cls, full, targets.get(cls, 0.0) * total - value, total, tilts, min_trade)
+        rebalance = 0.0 if in_band else targets.get(cls, 0.0) * total - value
+        shares = _leg_shares(cls, full, rebalance, total, tilts, min_trade)
         delta = full
         if cls in (partial_gap or {}):
             gap = partial_gap[cls] * total  # type: ignore[index]
