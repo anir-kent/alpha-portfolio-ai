@@ -8,10 +8,10 @@ See spec: The plan engine (reasons per Trade Line); Problem Statement.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] Every Trade Line of a new Recommendation has at least one reason; rebalance legs name their Asset Class, tilt legs name their subject and Insight ids
-- [ ] A netted Trade Line keeps the reasons of every leg it nets
-- [ ] A tilt with no resulting trade is recorded with its cause, and the Recommendation summary no longer lists it as applied
-- [ ] The Recommendation read model returns the reasons; the Recommendation panel shows them per Trade Line
-- [ ] Seam-1 tests (Analysis Run through the HTTP API, scripted model, real engine) cover a rebalance-only line, a tilt-only line, a netted line and a tilt that produced no trade
+- [x] Every Trade Line of a new Recommendation has at least one reason; rebalance legs name their Asset Class, tilt legs name their subject and Insight ids
+- [x] A netted Trade Line keeps the reasons of every leg it nets
+- [x] A tilt with no resulting trade is recorded with its cause, and the Recommendation summary no longer lists it as applied
+- [x] The Recommendation read model returns the reasons; the Recommendation panel shows them per Trade Line
+- [x] Seam-1 tests (Analysis Run through the HTTP API, scripted model, real engine) cover a rebalance-only line, a tilt-only line, a netted line and a tilt that produced no trade

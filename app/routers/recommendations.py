@@ -13,7 +13,7 @@ from app.db import DecisionRow, RecommendationRow, RecommendationTiltRow, User
 from app.deps import get_db, get_market, require
 from app.market_data import MarketData
 from app.rbac import PERMISSIONS
-from app.rebalance import TradeLine
+from app.rebalance import ReasonKind, Side, SubjectKind, TradeLine
 from app.routers.analysis import ClassDriftOut, RuleOut
 from app.routers.audit import ActorOut
 from app.routers.grounding import ClaimResultOut
@@ -23,6 +23,18 @@ router = APIRouter(prefix="/api", tags=["recommendations"])
 Status = Literal["pending_advisor", "pending_compliance", "pending_committee", "approved", "rejected", "superseded"]
 Step = Literal["advisor", "compliance", "committee"]
 Rule = Literal["pass", "warning", "breach"]
+
+
+class TradeLineReasonOut(BaseModel):
+    """One leg of a Trade Line, kept through netting: a rebalance towards an Asset Class's target, or a Research Tilt on a
+    subject backed by approved Insights. `side` may differ from the line's when another leg outweighs it."""
+
+    kind: ReasonKind
+    subject_kind: SubjectKind
+    subject: str
+    side: Side
+    quantity: int
+    insight_ids: list[int]
 
 
 class TradeLineOut(BaseModel):
@@ -35,6 +47,7 @@ class TradeLineOut(BaseModel):
     currency: str
     amount: float
     pct_of_portfolio: float
+    reasons: list[TradeLineReasonOut] = []  # empty only on a version an Advisor modified by hand
 
 
 class PostTradeSuitability(BaseModel):
@@ -66,6 +79,8 @@ class TiltEntryOut(BaseModel):
     clipped: bool
     reason: str
     insight_ids: list[int]
+    traded: bool = False  # some Trade Line carries this tilt as a reason
+    no_trade_cause: str | None = None  # why it moved no Trade Line: a Restriction, no fund, an unheld subject...
 
 
 class TiltOut(BaseModel):

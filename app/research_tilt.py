@@ -23,6 +23,7 @@ from app.db import AuditEventRow, ClientRow, InsightRow, RecommendationRow, Reco
 from app.llm import LlmClient, LlmError, LlmRequest, exchange_ref
 from app.market_data import MarketData
 from app.prompts import RESEARCH_TILT
+from app.rebalance import SubjectKind, Tilt, TradeLine
 
 ENGINE = audit.Actor.system("tilt-engine")
 _DIRECTION_SIGN = {"positive": 1, "negative": -1, "neutral": 0}
@@ -48,6 +49,8 @@ class TiltEntry:
     reason: str
     insight_ids: list[int]
     clipped: bool  # the bound reduced it (a direction conflict is not a clip)
+    traded: bool = False  # set by the rebalancing engine: some Trade Line carries this tilt as a reason
+    no_trade_cause: str | None = None  # why an untraded tilt moved no Trade Line
 
 
 @dataclass
@@ -63,8 +66,27 @@ class Assessment:
     error: str | None = None
     exchange: dict = field(default_factory=dict)  # id and hash of the LLM Exchange, for the Audit Event
 
-    def allowed(self, kind: str) -> dict[str, float]:
-        return {e.subject: e.allowed_pp for e in self.entries if e.subject_kind == kind and e.allowed_pp}
+    def tilts(self, kind: SubjectKind) -> list[Tilt]:
+        """The allowed tilts of one subject kind on subjects the Portfolio holds, with the Insights behind each."""
+        return [
+            Tilt(kind, e.subject, e.allowed_pp, tuple(e.insight_ids))
+            for e in self.entries
+            if e.subject_kind == kind and e.allowed_pp and e.exposure_pct
+        ]
+
+    def record_trades(self, lines: list[TradeLine], blocked: dict[str, str]) -> None:
+        """Mark each entry traded when a Trade Line carries it as a reason; otherwise record why it made no trade."""
+        traded = {(r.subject_kind, r.subject) for line in lines for r in line.reasons if r.kind == "tilt"}
+        for e in self.entries:
+            e.traded = (e.subject_kind, e.subject) in traded
+            if e.traded:
+                e.no_trade_cause = None
+            elif not e.allowed_pp:
+                e.no_trade_cause = "the engine allowed no tilt"
+            elif not e.exposure_pct:
+                e.no_trade_cause = f"the Portfolio does not hold {e.subject}"
+            else:
+                e.no_trade_cause = blocked.get(e.subject, "no whole unit left to trade after rounding and netting")
 
 
 def clip_tilt(proposed_pp: float, bound_pp: float) -> float:
@@ -217,6 +239,8 @@ def entry_dicts(a: Assessment) -> list[dict]:
             "clipped": e.clipped,
             "reason": e.reason,
             "insight_ids": e.insight_ids,
+            "traded": e.traded,
+            "no_trade_cause": e.no_trade_cause,
         }
         for e in a.entries
     ]

@@ -1,23 +1,63 @@
 """Band-based rebalancing: Trade Lines that return a Portfolio to its Target Allocation (ADR-0001).
 
-Pure and deterministic; no tilt yet. A Portfolio is rebalanced only when some Asset Class is outside its Tolerance Band
+Pure and deterministic. A Portfolio is rebalanced only when some Asset Class is outside its Tolerance Band
 (drift status "breach"). Then every Asset Class moves to target:
 - overweight classes are sold pro rata to the market value of their holdings;
 - underweight classes are bought pro rata across the class's existing non-restricted funds (never more of a single
   name), or the class's default fund when there is none.
 A class within 0.5 points of target is left alone. Quantities are whole units rounded down, so a little drift can remain. No tax-lot optimisation.
+
+Every Trade Line carries its reasons: one leg per cause (a rebalance towards an Asset Class's target, or a Research Tilt
+on a subject with its Insight ids). Netting (`merge`) keeps the legs of every line it nets, so a rebalance sell partly
+offset by a tilt buy shows both.
 """
 
-from dataclasses import dataclass
+from collections.abc import Sequence
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from app.drift import PortfolioDrift
-from app.market_data import MarketData
+from app.market_data import Instrument, MarketData
 
 Side = Literal["buy", "sell"]
+ReasonKind = Literal["rebalance", "tilt"]
+SubjectKind = Literal["asset_class", "sector"]
 DEFAULT_FUND = {"equity": "SPY", "bond": "AGG", "cash": "SGOV"}
 DE_MINIMIS_PCT = 0.5  # a class within this many points of target is left alone (rounding residue is not a trade)
 _EPS = 1e-9
+
+
+@dataclass(frozen=True)
+class Reason:
+    """One leg of a Trade Line: why `quantity` units are bought or sold. A netted line keeps every leg, so a leg can be
+    on the other side of the line (a rebalance buy partly offset by a tilt sell)."""
+
+    kind: ReasonKind
+    subject_kind: SubjectKind
+    subject: str
+    side: Side
+    quantity: int
+    insight_ids: tuple[int, ...] = ()
+
+    def as_dict(self) -> dict:
+        return {
+            "kind": self.kind,
+            "subject_kind": self.subject_kind,
+            "subject": self.subject,
+            "side": self.side,
+            "quantity": self.quantity,
+            "insight_ids": list(self.insight_ids),
+        }
+
+
+@dataclass(frozen=True)
+class Tilt:
+    """An engine-allowed Research Tilt on one subject, with the approved Insights behind it."""
+
+    subject_kind: SubjectKind
+    subject: str
+    pp: float
+    insight_ids: tuple[int, ...]
 
 
 @dataclass(frozen=True)
@@ -26,6 +66,7 @@ class TradeLine:
     symbol: str
     side: Side
     quantity: int
+    reasons: tuple[Reason, ...] = field(default=(), compare=False)
 
 
 def outside_tolerance(drift: PortfolioDrift) -> bool:
@@ -33,30 +74,93 @@ def outside_tolerance(drift: PortfolioDrift) -> bool:
 
 
 def plan(
-    rows: list[dict], targets: dict[str, float], restricted: set[str], market: MarketData, drift: PortfolioDrift
+    rows: list[dict],
+    targets: dict[str, float],
+    restricted: set[str],
+    market: MarketData,
+    drift: PortfolioDrift,
+    tilted_target: dict[str, float] | None = None,
+    tilts: Sequence[Tilt] = (),
 ) -> list[TradeLine]:
-    """Trade Lines for a Portfolio outside tolerance; empty when it is within its Tolerance Bands."""
+    """Trade Lines for a Portfolio outside tolerance; empty when it is within its Tolerance Bands. Each class moves to
+    `tilted_target` (`targets` when there is no tilt). Every line carries its legs: the rebalance from actual to
+    `targets`, and one leg per Asset-Class tilt in `tilts` for the move from `targets` to `tilted_target`."""
     if not outside_tolerance(drift):
         return []
+    aim = tilted_target if tilted_target is not None else targets
     total = sum(r["market_value"] for r in rows)
     sells: list[TradeLine] = []
     buys: list[TradeLine] = []
-    for cls in sorted({r["asset_class"] for r in rows} | set(targets)):
+    for cls in sorted({r["asset_class"] for r in rows} | set(aim)):
         members = [r for r in rows if r["asset_class"] == cls]
         value = sum(r["market_value"] for r in members)
-        delta = targets.get(cls, 0.0) * total - value
+        delta = aim.get(cls, 0.0) * total - value
         if abs(delta) < total * DE_MINIMIS_PCT / 100:
             continue
+        shares = _leg_shares(cls, delta, targets.get(cls, 0.0) * total - value, total, tilts)
         if delta < 0:
             for r in members:
                 amount = -delta * r["market_value"] / value
                 qty = min(r["quantity"], int(amount / r["price"] + _EPS))
                 if qty > 0:
-                    sells.append(TradeLine(r["account_id"], r["symbol"], "sell", qty))
+                    sells.append(TradeLine(r["account_id"], r["symbol"], "sell", qty, _legs("sell", qty, shares)))
         elif delta > 0:
-            buys += _buys(cls, delta, members, restricted, rows, market)
+            buys += [
+                replace(line, reasons=_legs("buy", line.quantity, shares))
+                for line in _buys(cls, delta, members, restricted, rows, market)
+            ]
     key = lambda line: (line.symbol, line.account_id)  # noqa: E731
     return sorted(sells, key=key) + sorted(buys, key=key)
+
+
+_Leg = tuple[ReasonKind, SubjectKind, str, tuple[int, ...]]  # a Reason without its side and quantity
+
+
+def _reason(leg: _Leg, signed_quantity: int, side: Side = "buy") -> Reason:
+    """The leg as a Reason: on `side` for a positive quantity, on the other side for a negative one."""
+    kind, subject_kind, subject, ids = leg
+    return Reason(kind, subject_kind, subject, side if signed_quantity > 0 else _OTHER[side], abs(signed_quantity), ids)
+
+
+def _leg_shares(
+    cls: str, delta: float, rebalance: float, total: float, tilts: Sequence[Tilt]
+) -> list[tuple[_Leg, float]]:
+    """Each leg's share of the class's move `delta` (negative for a leg against it). The rebalance leg is the move to the
+    real target, kept only when it would trade on its own; the rest is the tilts': a tilted class's own tilt, or for a
+    class that absorbs other classes' tilts, those tilts in proportion to their size."""
+    own = [t for t in tilts if t.subject_kind == "asset_class" and t.subject == cls]
+    raw = {t: t.pp for t in own} or {t: -t.pp for t in tilts if t.subject_kind == "asset_class"}
+    weight = sum(raw.values())
+    tilt = delta - rebalance
+    rebalance_leg: _Leg = ("rebalance", "asset_class", cls, ())
+    if not raw or abs(weight) < _EPS or abs(tilt) < total * _EPS:
+        return [(rebalance_leg, 1.0)]
+    if abs(rebalance) < total * DE_MINIMIS_PCT / 100:  # the rebalance alone would not trade: the tilts carry it all
+        rebalance, tilt = 0.0, delta
+    legs: list[tuple[_Leg, float]] = [
+        (("tilt", "asset_class", t.subject, t.insight_ids), tilt * pp / weight / delta) for t, pp in raw.items()
+    ]
+    return [(rebalance_leg, rebalance / delta), *legs] if rebalance else legs
+
+
+def _legs(side: Side, quantity: int, shares: list[tuple[_Leg, float]]) -> tuple[Reason, ...]:
+    """Whole-unit legs that net to `quantity`: the largest leg takes the rounding."""
+    ordered = sorted(shares, key=lambda s: -abs(s[1]))
+    counts = [(leg, round(quantity * share)) for leg, share in ordered[1:]]
+    counts.insert(0, (ordered[0][0], quantity - sum(n for _, n in counts)))
+    return tuple(_reason(leg, n, side) for leg, n in counts if n)
+
+
+_OTHER: dict[Side, Side] = {"buy": "sell", "sell": "buy"}
+
+
+def buy_blocked(cls: str, rows: list[dict], restricted: set[str]) -> str | None:
+    """Why an Asset Class cannot be bought at all (every fund it would buy is restricted), or None when it can."""
+    held = sorted({r["symbol"] for r in rows if r["asset_class"] == cls and r["kind"] != "equity"})
+    candidates = held or [DEFAULT_FUND[cls]]
+    if all(symbol in restricted for symbol in candidates):
+        return f"a Restriction on every {cls} fund it could buy ({', '.join(candidates)})"
+    return None
 
 
 def _buys(
@@ -85,66 +189,107 @@ BROAD_EQUITY_FUND = "SPY"
 
 
 def merge(*sets: list[TradeLine]) -> list[TradeLine]:
-    """One Trade Line per (account, symbol): opposite sides net against each other."""
+    """One Trade Line per (account, symbol): opposite sides net against each other, and the line keeps the legs of
+    every line it nets (legs of the same kind and subject combine; a leg that nets to nothing is dropped)."""
     net: dict[tuple[str, str], int] = {}
+    legs: dict[tuple[str, str], dict[_Leg, int]] = {}
     for lines in sets:
         for line in lines:
-            net[(line.account_id, line.symbol)] = net.get((line.account_id, line.symbol), 0) + (
-                line.quantity if line.side == "buy" else -line.quantity
-            )
-    sells = [TradeLine(a, s, "sell", -q) for (a, s), q in net.items() if q < 0]
-    buys = [TradeLine(a, s, "buy", q) for (a, s), q in net.items() if q > 0]
+            at = (line.account_id, line.symbol)
+            net[at] = net.get(at, 0) + _signed(line.side, line.quantity)
+            of_line = legs.setdefault(at, {})
+            for r in line.reasons:
+                leg = (r.kind, r.subject_kind, r.subject, r.insight_ids)
+                of_line[leg] = of_line.get(leg, 0) + _signed(r.side, r.quantity)
+
+    def reasons(at: tuple[str, str]) -> tuple[Reason, ...]:
+        return tuple(_reason(leg, n) for leg, n in legs.get(at, {}).items() if n)
+
+    sells = [TradeLine(a, s, "sell", -q, reasons((a, s))) for (a, s), q in net.items() if q < 0]
+    buys = [TradeLine(a, s, "buy", q, reasons((a, s))) for (a, s), q in net.items() if q > 0]
     key = lambda line: (line.symbol, line.account_id)  # noqa: E731
     return sorted(sells, key=key) + sorted(buys, key=key)
 
 
+def _signed(side: Side, quantity: int) -> int:
+    return quantity if side == "buy" else -quantity
+
+
 def sector_sleeve(
     rows: list[dict],
-    sector_tilts_pp: dict[str, float],
+    tilts: Sequence[Tilt],
     restricted: set[str],
     restricted_sectors: set[str],
     market: MarketData,
     total: float,
-) -> list[TradeLine]:
+) -> tuple[list[TradeLine], dict[str, str]]:
     """Switches inside equity for sector tilts, sized on `total` (the Portfolio value) and priced from `rows` (the Holdings
     after the Asset-Class trades). A positive tilt sells the broad equity fund and buys the sector ETF in the same Account;
     a negative one sells held sector ETF and buys the broad fund. Limited to what is held; an Asset-Class weight is unchanged.
+    Also returns, per sector that could not switch at all, why not (a Restriction, no fund, nothing held to sell).
     """
     broad = market.instrument(BROAD_EQUITY_FUND)
     spy_held = {r["account_id"]: r["quantity"] for r in rows if r["symbol"] == broad.symbol}
     out: list[TradeLine] = []
-    for sector, pp in sorted(sector_tilts_pp.items()):
+    blocked: dict[str, str] = {}
+    for tilt in sorted(tilts, key=lambda t: t.subject):
+        sector, pp = tilt.subject, tilt.pp
+
+        def leg(side: Side, quantity: int, tilt: Tilt = tilt) -> tuple[Reason, ...]:
+            return (Reason("tilt", "sector", tilt.subject, side, quantity, tilt.insight_ids),)
+
         etf = next((i for i in market.instruments() if i.kind == "fund" and i.sector == sector), None)
-        if (
-            etf is None
-            or pp == 0
-            or sector in restricted_sectors
-            or etf.symbol in restricted
-            or broad.symbol in restricted
-        ):
+        cause = _switch_blocked(sector, etf, broad, restricted, restricted_sectors)
+        if cause is not None:
+            blocked[sector] = cause
             continue
+        assert etf is not None  # _switch_blocked names a missing fund
         amount = abs(pp) / 100 * total
         if pp > 0:
             pool = {a: q for a, q in sorted(spy_held.items()) if q > 0}
+            if not pool:
+                blocked[sector] = f"no {broad.symbol} held to switch from"
             value = sum(q * broad.price for q in pool.values())
             take = min(amount, value)
             for account, held in pool.items():
                 sell = min(held, int(take * (held * broad.price / value) / broad.price + 1e-9)) if value else 0
                 buy = int(sell * broad.price / etf.price + 1e-9)
                 if sell > 0 and buy > 0:
-                    out += [TradeLine(account, broad.symbol, "sell", sell), TradeLine(account, etf.symbol, "buy", buy)]
+                    out += [
+                        TradeLine(account, broad.symbol, "sell", sell, leg("sell", sell)),
+                        TradeLine(account, etf.symbol, "buy", buy, leg("buy", buy)),
+                    ]
                     spy_held[account] -= sell
         else:
             held = {r["account_id"]: r["quantity"] for r in rows if r["symbol"] == etf.symbol}
+            if not held:
+                blocked[sector] = f"no {etf.symbol} held to sell"
             value = sum(q * etf.price for q in held.values())
             take = min(amount, value)
             for account, qty in sorted(held.items()):
                 sell = min(qty, int(take * (qty * etf.price / value) / etf.price + 1e-9)) if value else 0
                 buy = int(sell * etf.price / broad.price + 1e-9)
                 if sell > 0 and buy > 0:
-                    out += [TradeLine(account, etf.symbol, "sell", sell), TradeLine(account, broad.symbol, "buy", buy)]
+                    out += [
+                        TradeLine(account, etf.symbol, "sell", sell, leg("sell", sell)),
+                        TradeLine(account, broad.symbol, "buy", buy, leg("buy", buy)),
+                    ]
                     spy_held[account] = spy_held.get(account, 0) + buy
-    return out
+    return out, blocked
+
+
+def _switch_blocked(
+    sector: str, etf: Instrument | None, broad: Instrument, restricted: set[str], restricted_sectors: set[str]
+) -> str | None:
+    """Why a sector switch cannot trade at all, or None when it can."""
+    if etf is None:
+        return f"no {sector} sector fund to trade"
+    if sector in restricted_sectors:
+        return f"a Restriction on the {sector} sector"
+    for symbol in (etf.symbol, broad.symbol):
+        if symbol in restricted:
+            return f"a Restriction on {symbol}"
+    return None
 
 
 def validate(lines: list[TradeLine], rows: list[dict], accounts: set[str], market: MarketData) -> None:

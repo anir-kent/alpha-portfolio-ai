@@ -6884,6 +6884,22 @@
             },
             "type": "array",
             "title": "Insight Ids"
+          },
+          "traded": {
+            "type": "boolean",
+            "title": "Traded",
+            "default": false
+          },
+          "no_trade_cause": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "No Trade Cause"
           }
         },
         "type": "object",
@@ -7080,6 +7096,14 @@
           "pct_of_portfolio": {
             "type": "number",
             "title": "Pct Of Portfolio"
+          },
+          "reasons": {
+            "items": {
+              "$ref": "#/components/schemas/TradeLineReasonOut"
+            },
+            "type": "array",
+            "title": "Reasons",
+            "default": []
           }
         },
         "type": "object",
@@ -7095,6 +7119,60 @@
           "pct_of_portfolio"
         ],
         "title": "TradeLineOut"
+      },
+      "TradeLineReasonOut": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "rebalance",
+              "tilt"
+            ],
+            "title": "Kind"
+          },
+          "subject_kind": {
+            "type": "string",
+            "enum": [
+              "asset_class",
+              "sector"
+            ],
+            "title": "Subject Kind"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          },
+          "side": {
+            "type": "string",
+            "enum": [
+              "buy",
+              "sell"
+            ],
+            "title": "Side"
+          },
+          "quantity": {
+            "type": "integer",
+            "title": "Quantity"
+          },
+          "insight_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Insight Ids"
+          }
+        },
+        "type": "object",
+        "required": [
+          "kind",
+          "subject_kind",
+          "subject",
+          "side",
+          "quantity",
+          "insight_ids"
+        ],
+        "title": "TradeLineReasonOut",
+        "description": "One leg of a Trade Line, kept through netting: a rebalance towards an Asset Class's target, or a Research Tilt on a\nsubject backed by approved Insights. `side` may differ from the line's when another leg outweighs it."
       },
       "TradeLinesCard": {
         "properties": {

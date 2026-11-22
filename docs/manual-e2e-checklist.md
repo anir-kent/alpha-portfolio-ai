@@ -68,6 +68,8 @@ One story, four beats: the Assistant gathers its own context, shows how it answe
 - [ ] Approved research panel: approved Insights on what the Portfolio holds, each with a report-page citation
 - [ ] Proposed vs allowed Research Tilt (+-2 pp)
 - [ ] Trade Lines in % and currency
+- [ ] Each Trade Line's "Why" column lists its reasons: a rebalance leg naming its Asset Class, a Research Tilt leg naming its subject and Insight ids; on C003 with an approved equity tilt, a bond buy shows both the bond rebalance buy and the equity tilt sell
+- [ ] A tilt that produced no trade (e.g. an approved Utilities underweight on C003, which holds no XLU) shows "no trade" with its cause in the Research Tilt table, and the summary does not list it as applied
 - [ ] Rationale cited; ungrounded claims flagged and kept out of the memo; memo present
 - [ ] Suitability results show rule ID and numbers
 - [ ] "Approved = cleared to act outside this system" is clear

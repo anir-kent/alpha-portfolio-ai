@@ -89,6 +89,7 @@ def evaluate_lines(
                 "currency": inst.currency,
                 "amount": round(amount, 2),
                 "pct_of_portfolio": round(amount / total * 100, 2) if total else 0.0,
+                "reasons": [reason.as_dict() for reason in line.reasons],
             }
         )
     gross = sum(x["amount"] for x in out)
@@ -130,7 +131,8 @@ def _summary(drift_rows: list[dict], ev: Evaluation, tilt: "research_tilt.Assess
         for d in drift_rows
     )
     sells = sum(1 for line in ev.trade_lines if line["side"] == "sell")
-    applied = [e for e in tilt.entries if e.allowed_pp] if tilt and tilt.status == "ok" else []
+    entries = tilt.entries if tilt and tilt.status == "ok" else []
+    applied = [e for e in entries if e.traded]
     basis = (
         "Rule-based and band-based, with an engine-bounded Research Tilt on "
         + ", ".join(f"{e.subject} ({e.allowed_pp:+.1f} pp)" for e in applied)
@@ -138,9 +140,14 @@ def _summary(drift_rows: list[dict], ev: Evaluation, tilt: "research_tilt.Assess
         if applied
         else "Rule-based and band-based; no research tilt applied."
     )
+    untraded = "".join(
+        f" The Research Tilt on {e.subject} produced no trade ({e.no_trade_cause})."
+        for e in entries
+        if e.allowed_pp and not e.traded
+    )
     return (
         f"Rebalance to target: {moves}. {sells} sell and {len(ev.trade_lines) - sells} buy Trade Lines, "
-        f"turnover {ev.turnover_pct:.1f}% of the Portfolio. {basis}"
+        f"turnover {ev.turnover_pct:.1f}% of the Portfolio. {basis}{untraded}"
     )
 
 
@@ -186,25 +193,37 @@ def draft(
     aim at and adds sector switches inside equity; tolerance and post-trade drift are still measured against the real target."""
     restricted = {v for k, v in restrictions if k == "instrument"}
     usable = tilt if tilt is not None and tilt.status == "ok" else None
-    aim = (
-        research_tilt.tilted_targets(targets, usable.allowed("asset_class"), usable.bound_pp)
+    blocked: dict[str, str] = {}  # subject -> why its tilt cannot trade
+    class_tilts = []
+    for t in usable.tilts("asset_class") if usable is not None else []:
+        cause = rebalance.buy_blocked(t.subject, rows, restricted) if t.pp > 0 else None
+        if cause is None:
+            class_tilts.append(t)
+        else:  # a tilt that cannot buy must not shift the other classes' targets either
+            blocked[t.subject] = cause
+    sector_tilts = usable.tilts("sector") if usable is not None else []
+    tilted_target = (
+        research_tilt.tilted_targets(targets, {t.subject: t.pp for t in class_tilts}, usable.bound_pp)
         if usable is not None
         else targets
     )
-    lines = rebalance.plan(rows, aim, restricted, market, drift)
+    lines = rebalance.plan(rows, targets, restricted, market, drift, tilted_target, class_tilts)
     if not lines:
         return None
-    if usable is not None and usable.allowed("sector"):
+    if sector_tilts:
         post = rebalance.apply(lines, rows, tax, market)
-        sleeve = rebalance.sector_sleeve(
+        sleeve, sector_blocked = rebalance.sector_sleeve(
             post,
-            usable.allowed("sector"),
+            sector_tilts,
             restricted,
             {v for k, v in restrictions if k == "sector"},
             market,
             sum(r["market_value"] for r in rows),
         )
         lines = rebalance.merge(lines, sleeve)
+        blocked |= sector_blocked
+    if usable is not None:
+        usable.record_trades(lines, blocked)
     ev = evaluate_lines(lines, rows, client, targets, restrictions, tax, cfg, market)
     pre = [
         {

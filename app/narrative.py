@@ -67,7 +67,8 @@ def build_memo(rec: RecommendationRow, tilt: RecommendationTiltRow | None, resul
         for e in json.loads(tilt.entries_json):
             out.append(
                 f"Research Tilt on {e['subject']} (bound {tilt.bound_pp:g} pp): AI proposed {e['proposed_pp']:+.1f} pp, "
-                f"engine allowed {e['allowed_pp']:+.1f} pp."
+                f"engine allowed {e['allowed_pp']:+.1f} pp"
+                + (f"; no trade ({e['no_trade_cause']})." if e["allowed_pp"] and not e.get("traded", True) else ".")
             )
     kept = grounding.memo_claims(results)
     if kept:

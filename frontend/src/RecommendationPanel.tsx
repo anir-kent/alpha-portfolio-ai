@@ -10,6 +10,7 @@ type Detail = components["schemas"]["PortfolioDetail"];
 type Rec = components["schemas"]["RecommendationOut"];
 type Rule = components["schemas"]["RuleOut"];
 type LineIn = components["schemas"]["TradeLineIn"];
+type Reason = components["schemas"]["TradeLineReasonOut"];
 type Research = NonNullable<Rec["research"]>;
 type AiStep = Research["steps"][number];
 type Action = "accept" | "reject" | "modify";
@@ -30,6 +31,30 @@ const STATUS_TONE: Record<Rec["status"], Tone> = {
   rejected: "neg",
   superseded: "mute",
 };
+
+/** Why a Trade Line exists: one leg per reason, kept through netting, so a leg may be on the line's other side. */
+function Reasons({ reasons }: { reasons: Reason[] }) {
+  if (reasons.length === 0) return <span className="text-ink-3">Set by hand</span>;
+  return (
+    <ul className="space-y-0.5">
+      {reasons.map((r) => (
+        <li
+          key={`${r.kind}-${r.subject_kind}-${r.subject}-${r.insight_ids.join(".")}`}
+          className="flex flex-wrap items-center gap-1"
+        >
+          <Pill tone={r.kind === "tilt" ? "info" : "mute"}>{r.kind === "tilt" ? "Research Tilt" : "Rebalance"}</Pill>
+          <span>
+            {r.subject} <span className="text-ink-3">{r.subject_kind === "sector" ? "sector" : "Asset Class"}</span>:{" "}
+            {r.side} {r.quantity}
+          </span>
+          {r.insight_ids.length > 0 && (
+            <span className="mono text-ink-3">Insight {r.insight_ids.map((id) => `#${id}`).join(", ")}</span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
 
 /** The Trade Lines. Selecting one (numbered from 1, as the Copilot names them) points the Copilot at that line. */
 function Lines({
@@ -54,6 +79,7 @@ function Lines({
           <th className="num">Qty</th>
           <th className="num">Amount</th>
           <th className="num">% of Portfolio</th>
+          <th>Why</th>
         </tr>
       </thead>
       <tbody>
@@ -84,6 +110,9 @@ function Lines({
                 />
                 {line.pct_of_portfolio.toFixed(2)}%
               </span>
+            </td>
+            <td>
+              <Reasons reasons={line.reasons} />
             </td>
           </tr>
         ))}
@@ -236,17 +265,19 @@ function ResearchSection({ research }: { research: Research }) {
                     </td>
                     <td className="num">{pp(e.proposed_pp)}</td>
                     <td className="num">
-                      {e.clipped ? (
-                        <span className="inline-flex items-center gap-1">
-                          <Pill tone="warn">clipped</Pill>
-                          <strong>{pp(e.allowed_pp)}</strong>
-                        </span>
-                      ) : (
-                        pp(e.allowed_pp)
-                      )}
+                      <span className="inline-flex items-center gap-1">
+                        {e.clipped && <Pill tone="warn">clipped</Pill>}
+                        {e.allowed_pp !== 0 && !e.traded && (
+                          <Pill tone="warn" title={e.no_trade_cause ?? undefined}>
+                            no trade
+                          </Pill>
+                        )}
+                        {e.clipped ? <strong>{pp(e.allowed_pp)}</strong> : pp(e.allowed_pp)}
+                      </span>
                     </td>
                     <td className="text-ink-2">
                       AI proposed {pp(e.proposed_pp)}, engine allowed {pp(e.allowed_pp)}: {e.reason}
+                      {e.allowed_pp !== 0 && !e.traded && e.no_trade_cause && `; no trade: ${e.no_trade_cause}`}
                     </td>
                   </tr>
                 ))}
