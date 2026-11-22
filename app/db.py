@@ -208,6 +208,10 @@ class RecommendationRow(Base):
     suitability_json: Mapped[str] = mapped_column(Text)
     post_trade_drift_json: Mapped[str] = mapped_column(Text)
     tilted_target_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # {asset class: percent}, when tilted
+    # Where the Trade Lines came from: rule_based (no agent ran), agent (a validated Rebalancing Plan), or
+    # rule_based_fallback (the Rebalancing Agent ran and failed). Only this and `status` change after drafting.
+    source: Mapped[str] = mapped_column(String, default="rule_based", server_default="rule_based")
+    trajectory_id: Mapped[str | None] = mapped_column(String, nullable=True)  # the agent run's LLM Trajectory
 
 
 class DecisionRow(Base):
@@ -445,6 +449,7 @@ def make_session_factory(url: str) -> sessionmaker:
     _add_insight_chunk_id(engine)
     _make_narratives_append_only(engine)
     _add_tilted_target(engine)
+    _add_recommendation_source(engine)
     return sessionmaker(engine, expire_on_commit=False)
 
 
@@ -472,6 +477,16 @@ def _add_tilted_target(engine: Engine) -> None:
     with engine.begin() as conn:
         if "tilted_target_json" not in {c["name"] for c in inspect(conn).get_columns("recommendations")}:
             conn.execute(text("ALTER TABLE recommendations ADD COLUMN tilted_target_json TEXT"))
+
+
+def _add_recommendation_source(engine: Engine) -> None:
+    """An existing database predates the Rebalancing Agent: its Recommendations are all rule-based."""
+    with engine.begin() as conn:
+        have = {c["name"] for c in inspect(conn).get_columns("recommendations")}
+        if "source" not in have:
+            conn.execute(text("ALTER TABLE recommendations ADD COLUMN source VARCHAR NOT NULL DEFAULT 'rule_based'"))
+        if "trajectory_id" not in have:
+            conn.execute(text("ALTER TABLE recommendations ADD COLUMN trajectory_id VARCHAR"))
 
 
 def _make_narratives_append_only(engine: Engine) -> None:

@@ -10,7 +10,7 @@ See spec: Shape and placement; The agent; Audit.
 
 **Blocked by:** 01, 03, 04
 
-**Status:** ready-for-agent
+**Status:** resolved
 
 - [ ] The new Run Step runs agents for out-of-tolerance Portfolios, bounded by the concurrency setting, and reports progress and a fallback count
 - [ ] The agent's tool arguments are ids and enums; no model-written number reaches a Recommendation

@@ -33,7 +33,7 @@ def test_connecting_to_a_finished_run_sends_its_final_snapshot_and_closes(app, a
     assert len(events) == 1
     snap = events[0][1]
     assert snap == advisor.get(f"{RUNS}/{run_id}").json()
-    assert snap["outcome"] == "completed" and outcomes(snap) == ["done"] * 5
+    assert snap["outcome"] == "completed" and outcomes(snap) == ["done"] * 6
     assert elapsed < 5
 
 
@@ -45,11 +45,11 @@ def test_watching_a_run_shows_the_frozen_mid_run_state_then_the_outcome_in_seque
     ids = [i for i, _ in events]
     assert ids == sorted(set(ids)) and len(ids) >= 2  # one event per change, never repeated
     first, last = events[0][1], events[-1][1]
-    assert outcomes(first) == ["done", "running", "pending", "pending", "pending"] and first["outcome"] is None
-    scoring = first["steps"][1]
-    assert scoring["total"] == 25 and 0 <= scoring["done"] < 25
+    assert outcomes(first) == ["done", "done", "done", "running", "pending", "pending"] and first["outcome"] is None
+    agents = first["steps"][3]
+    assert agents["total"] >= 1 and agents["done"] == 0
     assert last["outcome"] == "completed_with_warnings"  # the frozen run's LLM fails every call
-    assert outcomes(last) == ["done", "done", "done", "failed", "failed"]
+    assert outcomes(last) == ["done", "done", "done", "done", "failed", "failed"]
     assert all(
         s["outcome"] is None for _, s in events[:-1]
     )  # the stream ends with the first snapshot that has an outcome

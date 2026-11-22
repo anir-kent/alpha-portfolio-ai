@@ -12,6 +12,7 @@ RunStepKey = Literal[
     "load_inputs",
     "score_portfolios",
     "record_run",
+    "rebalancing_agents",
     "priority_narratives",
     "recommendation_narratives",
 ]
@@ -32,12 +33,15 @@ RUN_STEPS: tuple[RunStep, ...] = (
     RunStep("load_inputs", "Load inputs", "Loading inputs failed"),
     RunStep("score_portfolios", "Score Portfolios", "Scoring failed"),
     RunStep("record_run", "Record run", "Recording the run failed"),
+    RunStep(
+        "rebalancing_agents", "Rebalancing agents", "Rebalancing agents failed (the rule-based Recommendations stand)"
+    ),
     RunStep("priority_narratives", "Priority narratives", AI_STEP_FAILED),
     RunStep("recommendation_narratives", "Recommendation narratives", AI_STEP_FAILED),
 )
 RUN_STEP_KEYS: tuple[RunStepKey, ...] = tuple(s.key for s in RUN_STEPS)
 assert get_args(RunStepKey) == RUN_STEP_KEYS
-AI_STEP_KEYS: tuple[RunStepKey, ...] = ("priority_narratives", "recommendation_narratives")
+AI_STEP_KEYS: tuple[RunStepKey, ...] = ("rebalancing_agents", "priority_narratives", "recommendation_narratives")
 SCORING_STEP_KEYS: tuple[RunStepKey, ...] = tuple(k for k in RUN_STEP_KEYS if k not in AI_STEP_KEYS)  # one transaction
 
 
@@ -51,6 +55,7 @@ class RunStepReporter(Protocol):
     def step_skipped(self, key: RunStepKey) -> None: ...
     def step_failed(self, key: RunStepKey) -> None: ...
     def portfolios_scored(self, done: int, total: int) -> None: ...
+    def agents_progressed(self, done: int, total: int, fallbacks: int) -> None: ...
 
 
 class NullReporter:
@@ -69,6 +74,9 @@ class NullReporter:
         pass
 
     def portfolios_scored(self, done: int, total: int) -> None:
+        pass
+
+    def agents_progressed(self, done: int, total: int, fallbacks: int) -> None:
         pass
 
 

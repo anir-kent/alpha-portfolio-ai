@@ -14,13 +14,13 @@ from sqlalchemy.orm import Session
 from app import audit
 from app.db import AuditEventRow, LlmExchangeRow
 
-STEP_OF_EVENT = {"research_tilt_proposed": "tilt", "memo_generated": "memo"}
+STEP_OF_EVENT = {"rebalancing_agent_ran": "agent", "memo_generated": "memo"}
 REASON_CHARS = 200
 
 
 @dataclass
 class AiStep:
-    step: str  # tilt | memo
+    step: str  # agent | memo
     latency_ms: int | None
     outcome: str  # ok | failed
     reason: str | None  # why a failed step failed, cut short
@@ -47,9 +47,13 @@ def summaries(db: Session, recommendation_id: int, *, include_exchange_id: bool)
         if exchange is None:
             continue  # pre-capture event: nothing to summarise
         payload = json.loads(ev.payload_json)
-        failed = payload.get("status") == "failed"
+        failed = payload.get("status") == "failed" or payload.get("outcome") == "fallback"
         counts = payload.get("summary") or {}
-        reason = (exchange.error or payload.get("error") or "")[:REASON_CHARS] if failed else None
+        reason = (
+            (exchange.error or payload.get("error") or payload.get("fallback_reason") or "")[:REASON_CHARS]
+            if failed
+            else None
+        )
         out.append(
             AiStep(
                 step=step,

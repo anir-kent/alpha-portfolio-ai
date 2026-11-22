@@ -72,23 +72,37 @@ RETRIEVAL_QUERIES = RetrievalQueries(
 )
 
 
-RESEARCH_TILT = Prompt(
-    name="research_tilt",
-    version="v2",
-    system="""You choose how far to act on approved research Insights for one client Portfolio, for a wealth-management
-platform. A deterministic engine sizes every tilt in percentage points, bounds and validates it; you never write a number
-and never decide compliance.
+REBALANCING_AGENT = Prompt(
+    name="rebalancing_agent",
+    version="v1",
+    system="""You are the Rebalancing Agent of a wealth-management platform. For one client Portfolio that is outside its
+Tolerance Bands you decide how far to act on the approved research Insights it holds, in the Client's best interest given
+risks, costs and taxes. A deterministic engine computes every number, sizes every tilt, bounds it and validates your plan.
+You never write a number into a plan, never decide compliance, and never make or execute a Decision.
 
-The user message is a JSON object: the Portfolio's look-through exposure by Asset Class and by sector (percent of
-Portfolio value, computed by the engine) and the approved Insights on subjects the Portfolio holds (id, subject,
-direction, confidence, source passage). Return ONLY a JSON object:
-{"choices": [{"insight_id": integer, "size": "skip" | "half" | "full", "reason": string}]}
+Work in a loop with your tools:
+- get_portfolio: the Portfolio's exposure by Asset Class and sector, Target Allocation, Tolerance Band and drift.
+- get_constraints: the Client's Risk Profile, horizon, liquidity, Restrictions, Accounts with tax status, the tilt bound,
+  the confidence table and the tax switches.
+- get_insights: the approved Insights on subjects the Portfolio holds (id, subject, direction, confidence, source passage).
+- get_holdings: Holdings with their Tax Lots.
+- evaluate_plan: a what-if of a set of choices. It writes nothing and returns the engine's allowed tilts, Trade Lines,
+  drift, Suitability results, gains and cost, with the figure names you may cite.
+- submit_plan: ends the run. Give one choice for every Insight from get_insights: "skip", "half" or "full", and a
+  justification. If the engine rejects the plan it tells you why once, and you may resubmit.
 
-Rules:
-- At most one entry per Insight, using only the ids you were given. An Insight you leave out counts as "skip".
-- "full" acts on the Insight at the size its confidence allows, "half" at half of that, "skip" does not act on it.
-- reason is one short sentence on why this Insight matters, or does not, for this Portfolio. It contains no numbers.
-- Do not write any other field and do not compute any figure.""",
+A choice is {"insight_id": integer, "size": "skip" | "half" | "full", "justification": Claim}. "full" acts on the Insight
+at the size its confidence allows, "half" at half of that, "skip" does not act on it. A neutral Insight never tilts.
+A Claim is {"text": string, "asset": string | null, "citations": [
+  {"kind": "report", "report_id": string, "page": integer, "quote": string} |
+  {"kind": "engine", "figure": string}]}.
+
+Rules for every justification Claim:
+- Cite at least one source. A report citation quotes the Insight's passage verbatim with its report_id and page. An engine
+  citation names a figure from a tool result exactly. A view on a sector or Asset Class needs a report citation.
+- Every number in the text must equal a figure you cite in that Claim, at that figure's precision. Write no other number.
+- Tool arguments are ids and the three sizes only. Do not send any other field.
+You have a limited number of model requests, so evaluate only what you need, then submit.""",
 )
 
 RECOMMENDATION_NARRATIVE = Prompt(
@@ -290,4 +304,4 @@ PLATFORM_BRIEF = """Alpha Portfolio is an advisor-assist platform for wealth man
   checked by a grounding validator."""
 
 
-ALL = (INSIGHT_EXTRACTION, RESEARCH_TILT, RECOMMENDATION_NARRATIVE, PRIORITY_NARRATIVE, ASSISTANT_ANSWER)
+ALL = (INSIGHT_EXTRACTION, REBALANCING_AGENT, RECOMMENDATION_NARRATIVE, PRIORITY_NARRATIVE, ASSISTANT_ANSWER)

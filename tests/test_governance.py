@@ -81,9 +81,12 @@ def test_model_card_reports_configured_model_and_current_prompt_versions(login, 
     card = governance(login)["model_card"]
     assert card["model"] == settings.llm_model and "llm_mode" not in card
     assert card["tilt_bound_pp"]["moderate"] == 1.5
-    assert {"insight_extraction@v2", "research_tilt@v2", "recommendation_narrative@v1", "priority_narrative@v1"} <= set(
-        card["current_prompt_versions"]
-    )
+    assert {
+        "insight_extraction@v2",
+        "rebalancing_agent@v1",
+        "recommendation_narrative@v1",
+        "priority_narrative@v1",
+    } <= set(card["current_prompt_versions"])
 
 
 def test_the_model_card_lists_the_assistant_with_its_prompt_scope_and_limits(login, settings):

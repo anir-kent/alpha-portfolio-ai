@@ -224,7 +224,7 @@ function TiltTrack({ sized, allowed, bound }: { sized: number; allowed: number; 
   );
 }
 
-const STEP_LABEL: Record<AiStep["step"], string> = { tilt: "Research Tilt", memo: "Rationale and memo" };
+const STEP_LABEL: Record<AiStep["step"], string> = { agent: "Rebalancing Agent", memo: "Rationale and memo" };
 
 /** One line per AI step: how far to rely on it. Figures only; the prompt and reply text stay with `llm:read` reviewers. */
 function StepSummary({ step, onOpen }: { step: AiStep; onOpen: (id: number) => void }) {

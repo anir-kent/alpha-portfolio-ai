@@ -199,16 +199,15 @@ def evaluate(inp: PlanInputs, choices: Choices = Choices()) -> PlanEvaluation:  
             cap_multiple=cfg.tilt_total_cap_multiple,
         )
     errors += [f"Insight {d['insight_id']}: {d['reason']}" for d in dropped]
-    allowed = research_tilt.Assessment("ok", bound, list(inp.insights), entries)
     blocked: dict[str, str] = {}
     class_tilts = []
-    for t in allowed.tilts("asset_class"):
+    for t in research_tilt.allowed_tilts(entries, "asset_class"):
         cause = rebalance.buy_blocked(t.subject, rows, restricted) if t.pp > 0 else None
         if cause is None:
             class_tilts.append(t)
         else:  # a tilt that cannot buy must not shift the other classes' targets either
             blocked[t.subject] = cause
-    sector_tilts = allowed.tilts("sector")
+    sector_tilts = research_tilt.allowed_tilts(entries, "sector")
     tilted_all = research_tilt.tilted_targets(inp.targets, {t.subject: t.pp for t in class_tilts}, bound)
     tilted_target = tilted_all if class_tilts else None
 

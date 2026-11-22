@@ -67,7 +67,6 @@ sequenceDiagram
   loop each Portfolio
     W->>AU: suitability_evaluated, priority_scored
     opt a Recommendation was drafted
-      W->>AU: research_tilt_proposed (+ research_tilt_applied), carrying the Exchange ref
       W->>AU: recommendation_drafted, then suitability_evaluated (post-trade)
     end
   end

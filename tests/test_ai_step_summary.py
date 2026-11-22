@@ -26,10 +26,10 @@ def steps(rec):
 def test_an_advisor_sees_each_ai_step_with_outcome_and_counts_but_no_raw_text_or_exchange_id(captured):
     rec = captured.run()
     got = steps(rec)
-    assert set(got) == {"tilt", "memo"}
-    assert got["tilt"]["outcome"] == "ok" and "mode" not in got["tilt"] and "telemetry" not in got["tilt"]
+    assert set(got) == {"agent", "memo"}
+    assert got["agent"]["outcome"] == "ok" and "mode" not in got["agent"] and "telemetry" not in got["agent"]
     assert got["memo"]["grounded"] == 0 and got["memo"]["ungrounded"] == 0
-    assert isinstance(got["tilt"]["latency_ms"], int)
+    assert isinstance(got["agent"]["latency_ms"], int)
     blob = json.dumps(rec["research"]["steps"])
     for forbidden in ("exchange_hash", "system_text", "user_prompt", "raw_reply"):
         assert forbidden not in blob
@@ -44,7 +44,7 @@ def test_client_facing_roles_get_the_same_summary_and_never_an_exchange_id(captu
         .get(f"/api/recommendations/{captured.advisor.get(url('C003')).json()['recommendation']['id']}")
         .json()
     )
-    assert set(steps(rec)) == {"tilt", "memo"}
+    assert set(steps(rec)) == {"agent", "memo"}
     assert all(s["exchange_id"] is None for s in steps(rec).values())
 
 
@@ -61,7 +61,7 @@ def test_a_failed_step_shows_failed_with_its_transport_error_and_the_rule_based_
     rec = captured.run()
     got = steps(rec)
     assert {s["outcome"] for s in got.values()} == {"failed"}
-    assert "provider unavailable" in got["tilt"]["reason"] and len(got["memo"]["reason"]) <= 200
+    assert "provider unavailable" in got["agent"]["reason"] and len(got["memo"]["reason"]) <= 200
     assert got["memo"]["grounded"] is None
     assert rec["trade_lines"] and rec["research"]["tilt"]["status"] == "failed"
 

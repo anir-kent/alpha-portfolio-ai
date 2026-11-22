@@ -1,4 +1,4 @@
-"""Recommendations and the Advisor's Decisions (Advisor-only path, no tilt).
+"""Recommendations and the Advisor's Decisions: the rule-based draft, and versions made by an Advisor or the agent.
 
 A Recommendation is a set of Trade Lines for one Portfolio. Its numbers and post-trade suitability come from the
 deterministic engines (ADR-0001). Modifying creates a new linked version; nothing is ever executed, and "approved"
@@ -11,6 +11,7 @@ at every required step.
 
 import json
 import logging
+from collections.abc import Sequence
 from datetime import UTC, date, datetime
 
 from sqlalchemy import select
@@ -24,10 +25,12 @@ from app.db import (
     AuditEventRow,
     ClientRow,
     DecisionRow,
+    InsightRow,
     RecommendationRow,
     RestrictionRow,
     TargetRow,
 )
+from app.drift import PortfolioDrift
 from app.market_data import MarketData
 from app.rebalance import TradeLine
 
@@ -82,16 +85,16 @@ def evaluate_lines(
     return plan_engine.price_lines(lines, rows, ctx, targets, tax, cfg, market, as_of, tilted_target)
 
 
-def _summary(drift_rows: list[dict], ev: Evaluation, tilt: "research_tilt.Assessment | None" = None) -> str:
+def summarise(drift_rows: list[dict], ev: Evaluation, entries: list[research_tilt.TiltEntry] | None = None) -> str:
     moves = "; ".join(
         f"{d['asset_class']} {d['actual_pct']:.1f}% vs {d['target_pct']:.1f}% target ({d['signed_pp']:+.1f} pp, {d['status']})"
         for d in drift_rows
     )
     sells = sum(1 for line in ev.trade_lines if line["side"] == "sell")
-    entries = tilt.entries if tilt and tilt.status == "ok" else []
+    entries = entries or []
     applied = [e for e in entries if e.traded]
     basis = (
-        "Rule-based and band-based, with an engine-bounded Research Tilt on "
+        "Chosen by the Rebalancing Agent and validated by the engine, with a Research Tilt on "
         + ", ".join(f"{e.subject} ({e.allowed_pp:+.1f} pp)" for e in applied)
         + "."
         if applied
@@ -108,7 +111,7 @@ def _summary(drift_rows: list[dict], ev: Evaluation, tilt: "research_tilt.Assess
     )
 
 
-def _row(
+def version_row(
     client_id: str,
     run_id: int,
     version: int,
@@ -117,8 +120,12 @@ def _row(
     summary: str,
     ev: Evaluation,
     tilted_target: dict[str, float] | None = None,
+    source: str = "rule_based",
+    trajectory_id: str | None = None,
 ) -> RecommendationRow:
     return RecommendationRow(
+        source=source,
+        trajectory_id=trajectory_id,
         client_id=client_id,
         root_id=parent.root_id if parent else 0,
         parent_id=parent.id if parent else None,
@@ -140,6 +147,46 @@ def _row(
     )
 
 
+def plan_inputs(
+    client: ClientRow,
+    rows: list[dict],
+    targets: dict[str, float],
+    restrictions: list[tuple[str, str]],
+    tax: dict[str, str],
+    cfg: Config,
+    market: MarketData,
+    as_of: date,
+    insights: Sequence[InsightRow] = (),
+) -> plan_engine.PlanInputs:
+    return plan_engine.PlanInputs(
+        client.id,
+        client.risk_profile,
+        client.horizon_years,
+        client.liquidity_needs_pct,
+        rows,
+        targets,
+        restrictions,
+        tax,
+        cfg,
+        market,
+        as_of,
+        insights,
+    )
+
+
+def pre_trade_drift(drift: PortfolioDrift) -> list[dict]:
+    return [
+        {
+            "asset_class": d.asset_class,
+            "actual_pct": d.actual_pct,
+            "target_pct": d.target_pct,
+            "signed_pp": d.signed_pp,
+            "status": d.status,
+        }
+        for d in drift.classes
+    ]
+
+
 def draft(
     db: Session,
     *,
@@ -153,57 +200,23 @@ def draft(
     market: MarketData,
     drift,
     as_of: date,
-    tilt: "research_tilt.Assessment | None" = None,
 ) -> RecommendationRow | None:
-    """Version 1 for a Portfolio outside tolerance, or None. Added to the session but not committed.
-
-    An engine-bounded Research Tilt (already clipped, see app.research_tilt) shifts the Asset-Class targets the Trade Lines
-    aim at and adds sector switches inside equity; tolerance and post-trade drift are still measured against the real target."""
-    usable = tilt if tilt is not None and tilt.status == "ok" else None
-    inputs = plan_engine.PlanInputs(
-        client.id,
-        client.risk_profile,
-        client.horizon_years,
-        client.liquidity_needs_pct,
-        rows,
-        targets,
-        restrictions,
-        tax,
-        cfg,
-        market,
-        as_of,
-        usable.insights if usable is not None else (),
-    )
-    evaluation, _ = plan_engine.with_required_deferrals(
-        inputs, plan_engine.Choices(tilts=tuple(usable.choices) if usable is not None else ())
-    )
+    """The rule-based version 1 for a Portfolio outside tolerance, or None. Added to the session but not committed. It is
+    the safety net: the Rebalancing Agent's validated plan supersedes it, and any agent failure leaves it standing."""
+    inputs = plan_inputs(client, rows, targets, restrictions, tax, cfg, market, as_of)
+    evaluation, _ = plan_engine.with_required_deferrals(inputs, plan_engine.Choices())
     for (
         problem
     ) in evaluation.validation_errors:  # the default choices should always validate: a failure is a bug to see
         logger.warning("Plan for %s did not validate: %s", client.id, problem)
-    lines = evaluation.lines
-    if not lines:
+    if not evaluation.lines:
         return None
-    if usable is not None:
-        usable.entries, usable.dropped = evaluation.tilt_entries, evaluation.dropped or usable.dropped
-        usable.record_trades(lines, evaluation.blocked)
-    ev = evaluation.priced
-    pre = [
-        {
-            "asset_class": d.asset_class,
-            "actual_pct": d.actual_pct,
-            "target_pct": d.target_pct,
-            "signed_pp": d.signed_pp,
-            "status": d.status,
-        }
-        for d in drift.classes
-    ]
-    row = _row(client.id, run_id, 1, None, ENGINE.name, _summary(pre, ev, tilt), ev, evaluation.tilted_target)
+    row = version_row(
+        client.id, run_id, 1, None, ENGINE.name, summarise(pre_trade_drift(drift), evaluation.priced), evaluation.priced
+    )
     db.add(row)
     db.flush()
     row.root_id = row.id
-    if tilt is not None:
-        research_tilt.store(db, row, tilt)
     return row
 
 
@@ -325,7 +338,7 @@ def decide(
         new_ev = evaluate_lines(
             lines, rows, client, targets, restrictions, tax, run_cfg, market, date.fromisoformat(run.as_of), tilted
         )
-        new = _row(rec.client_id, rec.run_id, rec.version + 1, rec, actor.name, "", new_ev, tilted)
+        new = version_row(rec.client_id, rec.run_id, rec.version + 1, rec, actor.name, "", new_ev, tilted)
         new.summary = f"Modified by {actor.name} from version {rec.version}: {rationale}"
         resulting = "superseded"
     elif action == "accept":

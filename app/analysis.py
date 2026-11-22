@@ -16,10 +16,9 @@ from app import (
     narrative,
     portfolio_view,
     priority_narrative,
-    rebalance,
+    rebalancing_agent,
     recommendations,
     reports,
-    research_tilt,
     suitability,
 )
 from app.config_service import get_config
@@ -56,8 +55,9 @@ def run_analysis(
     run_id: int | None = None,
     channel: str | None = None,
 ) -> tuple[int, int]:
-    """Score every Portfolio. Returns (run_id, portfolios scored). With an `llm`, a Portfolio being rebalanced also gets an
-    engine-bounded Research Tilt from approved Insights (a failing LLM only means no tilt). A `reporter` is told about
+    """Score every Portfolio. Returns (run_id, portfolios scored). Each Portfolio outside tolerance gets a rule-based
+    Recommendation; with an `llm`, a Rebalancing Agent may then supersede it with a validated plan, after the run is on
+    record (a failing agent only leaves the rule-based one). A `reporter` is told about
     each Run Step as it goes (ADR-0005); without one, progress goes nowhere. `run_id` names a run row already committed
     by `open_run` (the background run); without one, the row is added in this run's transaction. The run's Audit Events
     name the `channel` that asked for it, when one is given (the Copilot)."""
@@ -150,16 +150,6 @@ def run_analysis(
                     results_json=json.dumps(suit_out),
                 )
             )
-            tilt = None
-            if llm is not None and rebalance.outside_tolerance(drift):
-                tilt = research_tilt.assess(
-                    db,
-                    llm.bind(db) if hasattr(llm, "bind") else llm,
-                    client=c,
-                    rows=rows,
-                    market=market,
-                    cfg=cfg,
-                )
             rec = recommendations.draft(
                 db,
                 run_id=run.id,
@@ -172,9 +162,8 @@ def run_analysis(
                 market=market,
                 drift=drift,
                 as_of=as_of,
-                tilt=tilt,
             )
-            scored.append((c, s, components, drift.portfolio_drift_pp, suitability.overall(suit), suit_out, rec, tilt))
+            scored.append((c, s, components, drift.portfolio_drift_pp, suitability.overall(suit), suit_out, rec))
             reporter.portfolios_scored(len(scored), len(clients))
     with run_step(reporter, "record_run"):
         db.flush()
@@ -198,7 +187,7 @@ def run_analysis(
             "A newer analysis run replaced this Recommendation",
             parents=[started],
         )
-        for c, s, components, pd, suit_status, suit_out, rec, tilt in scored:
+        for c, s, components, pd, suit_status, suit_out, rec in scored:
             evaluated = audit.record(
                 db,
                 "suitability_evaluated",
@@ -227,8 +216,7 @@ def run_analysis(
                 client_id=c.id,
             )
             if rec is not None:
-                tilted = [research_tilt.audit_assessment(db, rec, tilt)] if tilt is not None else []
-                recommendations.audit_draft(db, rec, parents=[started, evaluated, *tilted])
+                recommendations.audit_draft(db, rec, parents=[started, evaluated])
         run.completed = True
         if run_id is None:  # a run with no background runner to record its outcome (the CLI, the seeder)
             run.outcome, run.finished_at = "completed", audit.format_ts(datetime.now(UTC))
@@ -240,6 +228,7 @@ def run_analysis(
         run_ai_steps(
             reporter,
             [
+                ("rebalancing_agents", lambda: rebalancing_agent.run_agents(db, llm, run.id, market, reporter)),
                 ("priority_narratives", lambda: priority_narrative.generate_for_run(db, llm, run.id, market, channel)),
                 ("recommendation_narratives", lambda: narrative.generate_for_run(db, llm, run.id, channel)),
             ],

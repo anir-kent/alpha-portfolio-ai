@@ -37,8 +37,11 @@ class RunStepOut(BaseModel):
     started_at: str | None = None
     finished_at: str | None = None
     error: str | None = None
-    done: int | None = None  # Score Portfolios only: Portfolios scored so far, of `total`
+    done: int | None = None  # Score Portfolios and Rebalancing agents: Portfolios done so far, of `total`
     total: int | None = None
+    fallbacks: int | None = (
+        None  # Rebalancing agents only: Portfolios whose agent failed and the rule-based plan stands
+    )
 
 
 class RunSnapshot(BaseModel):
@@ -134,6 +137,11 @@ class SnapshotReporter:
     def portfolios_scored(self, done: int, total: int) -> None:
         step = self._step("score_portfolios")
         step.done, step.total = done, total
+        self._publish()
+
+    def agents_progressed(self, done: int, total: int, fallbacks: int) -> None:
+        step = self._step("rebalancing_agents")
+        step.done, step.total, step.fallbacks = done, total, fallbacks
         self._publish()
 
     def _end(self, key: RunStepKey, outcome: StepOutcome) -> None:

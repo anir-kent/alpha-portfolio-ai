@@ -166,11 +166,11 @@ def generate(
 
 
 def generate_for_run(db: Session, llm: LlmClient, run_id: int, channel: str | None = None) -> int:
-    """A memo for each of the run's Recommendations that had approved research in play. Returns how many failed."""
+    """A memo for each of the run's current Recommendations that had approved research in play. Returns how many failed."""
     recs = db.scalars(
         select(RecommendationRow)
         .join(RecommendationTiltRow, RecommendationTiltRow.recommendation_id == RecommendationRow.id)
-        .where(RecommendationRow.run_id == run_id)
+        .where(RecommendationRow.run_id == run_id, RecommendationRow.status != "superseded")  # the current ones
         .order_by(RecommendationRow.id)
     ).all()
     return sum(generate(db, llm, rec, channel=channel).status == "failed" for rec in recs)

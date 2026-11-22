@@ -119,22 +119,22 @@ def ids(c, **params):
 
 def test_list_filters_combine_by_task_version_outcome_and_date_range(app, login):
     add_exchange(app, ts="2026-01-01T00:00:00.000000Z")
-    b = add_exchange(app, ts="2026-01-02T00:00:00.000000Z", task="research_tilt", version="research_tilt@v2")
+    b = add_exchange(app, ts="2026-01-02T00:00:00.000000Z", task="rebalancing_agent", version="rebalancing_agent@v2")
     c = add_exchange(
-        app, ts="2026-01-03T00:00:00.000000Z", task="research_tilt", version="research_tilt@v1", outcome="error"
+        app, ts="2026-01-03T00:00:00.000000Z", task="rebalancing_agent", version="rebalancing_agent@v1", outcome="error"
     )
     d = add_exchange(
         app,
         ts="2026-01-04T00:00:00.000000Z",
-        task="research_tilt",
-        version="research_tilt@v2",
+        task="rebalancing_agent",
+        version="rebalancing_agent@v2",
         outcome="error",
     )
     auditor = login("auditor")
-    assert ids(auditor, task="research_tilt") == [d, c, b]
-    assert ids(auditor, prompt_version="research_tilt@v2") == [d, b]
+    assert ids(auditor, task="rebalancing_agent") == [d, c, b]
+    assert ids(auditor, prompt_version="rebalancing_agent@v2") == [d, b]
     assert ids(auditor, outcome="error") == [d, c]
-    assert ids(auditor, task="research_tilt", prompt_version="research_tilt@v2", outcome="error") == [d]
+    assert ids(auditor, task="rebalancing_agent", prompt_version="rebalancing_agent@v2", outcome="error") == [d]
     assert ids(auditor, date_from="2026-01-02T00:00:00Z", date_to="2026-01-03T12:00:00Z") == [c, b]
     assert ids(auditor, date_from="2026-01-02T00:00:00Z", outcome="ok") == [b]
     assert ids(auditor, task="nothing") == []

@@ -8,7 +8,7 @@ reach back from the final Decision to the Report, through every approval step.
 import pytest
 
 from app.research_seed import seed_research
-from tests.test_ai_recommendations import ai, tilt_for  # noqa: F401  (fixtures)
+from tests.test_ai_recommendations import ai, scripted_agent, tilt_for  # noqa: F401  (fixtures)
 from tests.test_approvals import act
 from tests.test_queue import seeded  # noqa: F401  (fixture)
 from tests.test_recommendations import breaching_lines, decide
@@ -47,7 +47,7 @@ def test_lineage_runs_from_report_through_every_approval_step_to_the_final_decis
     by_stage = {s: [n["type"] for n in nodes if n["stage"] == s] for s in {n["stage"] for n in nodes}}
     assert "report_ingested" in by_stage["report"]
     assert "insight_approved" in by_stage["insight"]
-    assert by_stage["research_tilt"] == ["research_tilt_proposed", "research_tilt_applied"]
+    assert by_stage["research_tilt"] == ["rebalancing_agent_ran", "rebalancing_plan_validated"]
     assert {"recommendation_drafted", "recommendation_modified"} <= set(by_stage["recommendation"])
     assert by_stage["decision"] == ["decision_recorded", "decision_recorded", "exception_approved", "decision_recorded"]
     ids = [n["id"] for n in nodes]
@@ -64,8 +64,8 @@ def node(nodes, type, nth=0):
 def test_every_node_shows_actor_and_timestamp_and_ai_nodes_show_model_and_prompt_version(processed):
     nodes = lineage(processed.auditor, processed.v2["id"])
     assert all(n["actor"]["name"] and n["timestamp"] for n in nodes)
-    tilt = node(nodes, "research_tilt_proposed")["actor"]
-    assert (tilt["kind"], tilt["model"], tilt["prompt_version"]) == ("system", "stub-model-1", "research_tilt@v2")
+    agent = node(nodes, "rebalancing_agent_ran")["actor"]
+    assert (agent["kind"], agent["model"], agent["prompt_version"]) == ("system", "scripted", "rebalancing_agent@v1")
     extracted = node(nodes, "insight_extracted")["actor"]
     assert extracted["kind"] == "system" and extracted["model"] and extracted["prompt_version"]
     approval = node(nodes, "insight_approved")["actor"]
@@ -104,7 +104,7 @@ def test_human_verified_items_are_marked_and_machine_extracted_ones_are_not(proc
 
 def test_seeded_human_verified_report_and_insight_are_marked_in_lineage(ai, app, login):
     assert seed_research(app.state.session_factory) == 5
-    ai.stub.tilt = lambda p: {"choices": [{"insight_id": p["insights"][0]["id"], "size": "full", "reason": "ok"}]}
+    ai.stub.agent = scripted_agent({})
     rec = ai.run()
     nodes = lineage(login("auditor"), rec["id"])
     verified = {n["type"] for n in nodes if n["human_verified"]}

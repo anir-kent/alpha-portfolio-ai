@@ -27,7 +27,14 @@ from tests.runs import RUNS, run_and_wait, start_and_wait, wait_for_outcome
 from tests.test_market_data import LOOKTHROUGH, SNAPSHOT
 from tests.test_queue import seeded  # noqa: F401  (fixture)
 
-KEYS = ["load_inputs", "score_portfolios", "record_run", "priority_narratives", "recommendation_narratives"]
+KEYS = [
+    "load_inputs",
+    "score_portfolios",
+    "record_run",
+    "rebalancing_agents",
+    "priority_narratives",
+    "recommendation_narratives",
+]
 
 
 @pytest.fixture
@@ -35,7 +42,7 @@ def advisor(login, seeded):  # noqa: F811
     return login("advisor")
 
 
-def test_start_returns_202_and_a_snapshot_listing_all_five_run_steps(advisor):
+def test_start_returns_202_and_a_snapshot_listing_all_six_run_steps(advisor):
     r = advisor.post(RUNS)
     assert r.status_code == 202, r.text
     snap = r.json()
@@ -45,6 +52,7 @@ def test_start_returns_202_and_a_snapshot_listing_all_five_run_steps(advisor):
         "Load inputs",
         "Score Portfolios",
         "Record run",
+        "Rebalancing agents",
         "Priority narratives",
         "Recommendation narratives",
     ]
@@ -55,7 +63,7 @@ def test_start_returns_202_and_a_snapshot_listing_all_five_run_steps(advisor):
 def test_a_run_ends_completed_with_every_run_step_done_and_timed(advisor):
     snap = wait_for_outcome(advisor, advisor.post(RUNS).json()["run_id"])
     assert snap["outcome"] == "completed" and snap["finished_at"]
-    assert [s["outcome"] for s in snap["steps"]] == ["done"] * 5
+    assert [s["outcome"] for s in snap["steps"]] == ["done"] * 6
     assert all(s["started_at"] and s["finished_at"] for s in snap["steps"])
     scoring = snap["steps"][1]
     assert (scoring["done"], scoring["total"]) == (25, 25)
@@ -63,8 +71,8 @@ def test_a_run_ends_completed_with_every_run_step_done_and_timed(advisor):
 
 
 class BlockingModel(FakeChatModel):
-    """Holds the first model request until released. With approved research seeded, that is a Research Tilt inside
-    Score Portfolios, so the run freezes part-way through scoring. Every request then fails as an unreachable provider
+    """Holds the first model request until released. With approved research seeded, that is a Rebalancing Agent's
+    first request, so the run freezes inside the Rebalancing agents step, scoring done. Every request then fails as an unreachable provider
     does, which costs only the AI output: the run ends Completed with warnings."""
 
     entered: threading.Event = threading.Event()
@@ -101,14 +109,15 @@ def test_a_frozen_run_shows_the_earlier_steps_done_and_the_active_one_running(ad
     run_id, llm = frozen
     snap = advisor.get(f"{RUNS}/{run_id}").json()
     assert snap["outcome"] is None and snap["finished_at"] is None
-    assert outcomes(snap) == ["done", "running", "pending", "pending", "pending"]
-    scoring = snap["steps"][1]
-    assert scoring["total"] == 25 and 0 <= scoring["done"] < 25
-    assert scoring["started_at"] and scoring["finished_at"] is None
+    assert outcomes(snap) == ["done", "done", "done", "running", "pending", "pending"]
+    scoring, agents = snap["steps"][1], snap["steps"][3]
+    assert (scoring["done"], scoring["total"]) == (25, 25) and scoring["finished_at"]
+    assert agents["started_at"] and agents["finished_at"] is None
+    assert agents["total"] >= 1 and agents["done"] == 0 and agents["fallbacks"] == 0
     llm.release.set()
     final = wait_for_outcome(advisor, run_id)  # every LLM call failed: the results stand, the narratives are missing
     assert final["outcome"] == "completed_with_warnings"
-    assert outcomes(final) == ["done", "done", "done", "failed", "failed"]
+    assert outcomes(final) == ["done", "done", "done", "done", "failed", "failed"]
 
 
 def test_current_is_the_in_flight_run_and_204_when_idle(advisor, frozen):
@@ -141,14 +150,14 @@ def test_without_an_llm_the_narrative_steps_are_skipped_and_the_run_completes(ap
     app.state.llm = None
     snap = wait_for_outcome(advisor, advisor.post(RUNS).json()["run_id"])
     assert snap["outcome"] == "completed"
-    assert outcomes(snap) == ["done", "done", "done", "skipped", "skipped"]
+    assert outcomes(snap) == ["done", "done", "done", "skipped", "skipped", "skipped"]
 
 
 def test_a_finished_run_is_still_served_after_later_runs(advisor):
     first = run_and_wait(advisor)
     run_and_wait(advisor)
     snap = advisor.get(f"{RUNS}/{first}").json()
-    assert snap["run_id"] == first and snap["outcome"] == "completed" and outcomes(snap) == ["done"] * 5
+    assert snap["run_id"] == first and snap["outcome"] == "completed" and outcomes(snap) == ["done"] * 6
 
 
 def test_an_unknown_run_is_404(advisor):
@@ -172,10 +181,10 @@ def test_roles_without_analysis_run_are_denied_every_run_endpoint_and_the_denial
 
 def without_exchange_hashes(payload: dict) -> dict:
     """An event payload minus what differs between identical runs: Exchange hashes (each covers its fresh Trajectory
-    id) and grounding check ids."""
-    kept = {k: v for k, v in payload.items() if k not in ("exchange_hash", "check_id")}
+    id), Trajectory ids and grounding check ids."""
+    kept = {k: v for k, v in payload.items() if k not in ("exchange_hash", "check_id", "trajectory_id")}
     if "exchanges" in kept:
-        kept["exchanges"] = [ref["exchange_id"] for ref in kept["exchanges"]]
+        kept["exchanges"] = len(kept["exchanges"])  # ids interleave between concurrent agents
     return kept
 
 
@@ -248,7 +257,7 @@ def test_a_database_from_before_run_outcomes_gets_them_and_its_completed_runs_re
             "INSERT INTO analysis_runs VALUES (1, '2026-01-01T00:00:00.000000Z', 'advisor', '2026-01-01', '{}', 1)"
         )
     snap = restart(settings).get(f"{RUNS}/1").json()
-    assert snap["outcome"] == "completed" and outcomes(snap) == ["done"] * 5
+    assert snap["outcome"] == "completed" and outcomes(snap) == ["done"] * 6
 
 
 class BrokenMarket(MarketData):
@@ -274,7 +283,7 @@ def test_broken_market_data_fails_score_portfolios_and_skips_the_later_steps_wit
     broken_market()
     snap = start_and_wait(advisor)
     assert snap["outcome"] == "failed" and snap["finished_at"]
-    assert outcomes(snap) == ["done", "failed", "skipped", "skipped", "skipped"]
+    assert outcomes(snap) == ["done", "failed", "skipped", "skipped", "skipped", "skipped"]
     scoring = snap["steps"][1]
     assert scoring["error"] == "Scoring failed"
     assert "secret" not in json.dumps(snap) and "RuntimeError" not in json.dumps(snap)
@@ -348,8 +357,8 @@ def test_an_llm_failing_in_the_narrative_steps_ends_completed_with_warnings_and_
     serve_chat(app, NarrativeFailingModel(fallback=DemoPipeline()))
     snap = start_and_wait(advisor)
     assert snap["outcome"] == "completed_with_warnings"
-    assert outcomes(snap) == ["done", "done", "done", "failed", "failed"]
-    assert [s["error"] for s in snap["steps"][3:]] == [AI_STEP_FAILED] * 2
+    assert outcomes(snap) == ["done", "done", "done", "done", "failed", "failed"]
+    assert [s["error"] for s in snap["steps"][4:]] == [AI_STEP_FAILED] * 2
     assert "secret" not in json.dumps(snap)
     assert advisor.get("/api/queue").json()["run_id"] == snap["run_id"] != previous
 
@@ -366,8 +375,8 @@ def test_recommendation_narratives_still_run_after_the_priority_model_raises_an_
     )
     snap = start_and_wait(advisor)
     assert snap["outcome"] == "completed_with_warnings"
-    assert outcomes(snap) == ["done", "done", "done", "failed", "done"]
-    assert snap["steps"][3]["error"] == AI_STEP_FAILED and "secret" not in json.dumps(snap)
+    assert outcomes(snap) == ["done", "done", "done", "done", "failed", "done"]
+    assert snap["steps"][4]["error"] == AI_STEP_FAILED and "secret" not in json.dumps(snap)
     auditor = login("auditor")
     exchanges = auditor.get("/api/llm/exchanges", params={"task": "priority_narrative", "limit": 200}).json()
     assert exchanges["total"] > 0
@@ -403,7 +412,7 @@ def test_a_run_the_server_died_in_is_interrupted_on_restart_and_never_blocks_a_n
     c = restart(settings)
     snap = c.get(f"{RUNS}/{stranded}").json()
     assert snap["outcome"] == "interrupted" and snap["finished_at"]
-    assert outcomes(snap) == ["skipped"] * 5  # nothing it did was kept
+    assert outcomes(snap) == ["skipped"] * 6  # nothing it did was kept
     assert c.get(f"{RUNS}/current").status_code == 204
     assert c.get("/api/queue").json()["run_id"] == previous
 
@@ -420,5 +429,5 @@ def test_a_run_the_server_died_in_after_recording_its_results_shows_those_steps_
     c = restart(settings)
     snap = c.get(f"{RUNS}/{stranded}").json()
     assert snap["outcome"] == "interrupted"
-    assert outcomes(snap) == ["done", "done", "done", "skipped", "skipped"]
+    assert outcomes(snap) == ["done", "done", "done", "skipped", "skipped", "skipped"]
     assert c.get("/api/queue").json()["run_id"] == stranded  # its results were recorded, so it is current

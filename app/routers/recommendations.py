@@ -35,6 +35,17 @@ class TradeLineReasonOut(BaseModel):
     side: Side
     quantity: int
     insight_ids: list[int]
+    claims: list["ReasonClaimOut"] = []  # a tilt leg: the agent's justification for each choice behind it
+
+
+class ReasonClaimOut(BaseModel):
+    """The Rebalancing Agent's justification of one choice, after the Grounded check: shown flagged when it failed."""
+
+    insight_id: int
+    size: Literal["skip", "half", "full"]
+    text: str
+    grounded: bool
+    issues: list[str]
 
 
 class TradeLineOut(BaseModel):
@@ -73,6 +84,12 @@ class ApprovalOut(BaseModel):
     reasons: list[str]  # why it is high-impact
 
 
+class ChoiceClaimOut(BaseModel):
+    text: str
+    grounded: bool
+    issues: list[str]
+
+
 class TiltChoiceOut(BaseModel):
     """The AI's choice for one Insight, and the size the engine gave it."""
 
@@ -80,8 +97,9 @@ class TiltChoiceOut(BaseModel):
     direction: Literal["positive", "neutral", "negative"]
     confidence: Literal["low", "medium", "high"]
     size: Literal["skip", "half", "full"]
-    reason: str  # the AI's short reason; no figure in it is used
+    reason: str  # the agent's justification text; no figure in it is used
     pp: float  # the engine's size for this Insight alone
+    claim: "ChoiceClaimOut | None" = None  # the justification as a Claim, grounded or flagged
 
 
 class TiltEntryOut(BaseModel):
@@ -100,7 +118,7 @@ class TiltEntryOut(BaseModel):
 
 
 class TiltOut(BaseModel):
-    status: Literal["ok", "failed"]  # failed: the plain rule-based Recommendation stands
+    status: Literal["ok", "failed"]  # failed: the Rebalancing Agent failed and the rule-based Recommendation stands
     bound_pp: float
     model: str | None
     prompt_version: str
@@ -120,7 +138,7 @@ class NarrativeOut(BaseModel):
 class AiStepOut(BaseModel):
     """How far to rely on one AI step. No prompt or reply text; the Exchange id only for roles holding `llm:read`."""
 
-    step: Literal["tilt", "memo"]
+    step: Literal["agent", "memo"]
     latency_ms: int | None
     outcome: Literal["ok", "failed"]
     reason: str | None  # a failed step's transport outcome, cut short
@@ -158,6 +176,9 @@ class RecommendationOut(BaseModel):
     post_trade_drift: list[ClassDriftOut]
     tilted_target: dict[str, float] | None  # Asset Class -> percent, when a Research Tilt moved the target
     approval: ApprovalOut
+    source: Literal[
+        "rule_based", "agent", "rule_based_fallback"
+    ]  # who chose the Trade Lines; fallback: the agent failed
     research: ResearchOut | None  # null when no approved Insight was in play
 
 
@@ -265,6 +286,7 @@ def to_out(r: RecommendationRow, cfg: Config, db: Session, user: User) -> Recomm
         suitability=PostTradeSuitability(status=r.suitability_status, rules=json.loads(r.suitability_json)),
         post_trade_drift=json.loads(r.post_trade_drift_json),
         tilted_target=json.loads(r.tilted_target_json) if r.tilted_target_json else None,
+        source=r.source,
         approval=ApprovalOut(
             required_steps=p.required_steps,
             needs_compliance=p.needs_compliance,

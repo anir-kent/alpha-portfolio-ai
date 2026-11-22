@@ -149,6 +149,12 @@ function TradeSettings({ canEdit }: { canEdit: boolean }) {
           {field("partial-fraction", "Partial destination (× warn)", c?.partial_destination_fraction, (v) => ({
             partial_destination_fraction: v ?? undefined,
           }))}
+          {field("agent-request-budget", "Agent request budget", c?.agent_request_budget, (v) => ({
+            agent_request_budget: v ?? undefined,
+          }))}
+          {field("agent-concurrency", "Agent concurrency (Portfolios)", c?.agent_concurrency, (v) => ({
+            agent_concurrency: v ?? undefined,
+          }))}
           {(["equity", "fund", "cash"] as const).map((k) =>
             field(`cost-bps-${k}`, `Cost, ${k} (bps)`, c?.cost_bps[k], (v) => ({ cost_bps: { [k]: v ?? 0 } })),
           )}

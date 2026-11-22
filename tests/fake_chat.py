@@ -18,7 +18,7 @@ schema), but the pipeline asks for `method="json_schema"`. So `with_structured_o
 integration's own `json_schema` path: it binds the same `response_format` and parses the reply content with the same
 parser, and the script just returns JSON content.
 
-`ByTask(fallback, research_tilt=FakeChatModel(...))` answers some pipeline tasks from their own fake and leaves the
+`ByTask(fallback, rebalancing_agent=FakeChatModel(...))` answers some pipeline tasks from their own fake and leaves the
 rest to another. `DemoPipeline` answers every pipeline task with a deterministic reply built from the request, so the
 seeded demo run completes offline.
 """
@@ -283,21 +283,38 @@ def _extraction_reply(user_prompt: str) -> dict:
     }
 
 
-def demo_reply(request: ChatRequest) -> dict:
+def demo_reply(request: ChatRequest) -> dict | AIMessage:
     """The demo's reply object for one pipeline request."""
     task = request.task
     if task == "insight_extraction":
         return _extraction_reply(request.user_prompt)
-    if task == "research_tilt":
-        return {
-            "choices": [
-                {"insight_id": i["id"], "size": "half", "reason": "The approved view applies to this Portfolio."}
-                for i in request.payload["insights"]
-            ]
-        }
+    if task == "rebalancing_agent":
+        return _demo_agent_reply(request)
     if task in ("recommendation_narrative", "priority_narrative"):
         return {"claims": _demo_claims(request.payload)}
     raise ConnectionError(f"the demo has no reply for {task}")
+
+
+def _demo_agent_reply(request: ChatRequest) -> AIMessage:
+    """The demo's Rebalancing Agent: read the Insights, then submit a half-size choice for each, justified by its passage."""
+    returned = request.tool_returns
+    if "get_insights" not in returned:
+        return call("get_insights")
+    tilts = [
+        {
+            "insight_id": i["id"],
+            "size": "half",
+            "justification": {
+                "text": f"Research is {i['direction']} on {i['subject']}.",
+                "asset": i["subject"],
+                "citations": [
+                    {"kind": "report", "report_id": i["report_id"], "page": i["page"], "quote": i["passage"]}
+                ],
+            },
+        }
+        for i in json.loads(str(returned["get_insights"]))["insights"]
+    ]
+    return call("submit_plan", tilts=tilts)
 
 
 def _demo_claims(payload: dict) -> list[dict]:

@@ -1,9 +1,8 @@
-"""Seam: AI-assisted Recommendations through the HTTP API (ADR-0001). The LLM proposes a Research Tilt from approved
-Insights and look-through exposure by choosing skip, half or full per Insight; the engine sizes it from the Insight's
-confidence and holds it to the Risk Profile's bound before it moves any Trade Line, and
-writes rationale + memo that the grounding validator holds to citations. The LLM is a fake chat model under the
-pipeline's LLM Graph (Insight extraction answers from the recordings, the other steps are scripted); the engine is
-real.
+"""Seam: AI-assisted Recommendations through the HTTP API (ADR-0001). The Rebalancing Agent, a scripted tool loop on a fake
+chat model, chooses skip, half or full per approved Insight; the engine sizes it from the Insight's confidence and holds
+it to the Risk Profile's bound before it moves any Trade Line, and the narrative step writes rationale + memo that the
+grounding validator holds to citations. Insight extraction answers from the recordings, the other steps are scripted;
+the engine is real.
 
 Planted C003 (conservative, ~$ millions): equity 20% (SPY 10, XLV 5, XLP 5) vs 20% target; cash 40% vs 15%; bonds 40% vs 65%.
 Without a tilt there are no equity Trade Lines. The conservative bound defaults to 1.0 pp (spec): a full tilt on the high-confidence
@@ -18,7 +17,7 @@ from sqlalchemy import select
 
 from app import research_tilt
 from app.db import AuditEventRow
-from tests.fake_chat import ByTask, DemoPipeline, FakeChatModel, serve_chat
+from tests.fake_chat import ByTask, ChatRequest, DemoPipeline, FakeChatModel, Step, call, serve_chat
 from tests.runs import run_and_wait
 from tests.test_portfolio import url
 from tests.test_queue import seeded  # noqa: F401  (fixture)
@@ -28,17 +27,18 @@ EQUITY_FUNDS = {"SPY", "XLV", "XLP", "XLK", "XLI"}
 
 
 SCRIPTED_STEPS = {
-    "research_tilt": "tilt",
+    "rebalancing_agent": "agent",
     "recommendation_narrative": "narrative",
     "priority_narrative": "priority_narrative",
 }
 
 
 class StubModel(ByTask):
-    """Answers Insight extraction from the committed recordings; the tilt and narratives are scripted by the test as a
-    handler from the request payload to the reply. A step with no handler fails as an unreachable provider does."""
+    """Answers Insight extraction from the committed recordings; the agent is scripted by the test as a handler from the
+    model request to its reply (a tool call), the narratives as a handler from the request payload to the reply. A step
+    with no handler fails as an unreachable provider does."""
 
-    tilt: Callable[[dict], dict] | None = None
+    agent: Callable[[ChatRequest], Step] | None = None
     narrative: Callable[[dict], dict] | None = None
     priority_narrative: Callable[[dict], dict] | None = None
 
@@ -48,6 +48,8 @@ class StubModel(ByTask):
         handler = getattr(self, SCRIPTED_STEPS[task])
         if handler is None:
             return FakeChatModel(ConnectionError(f"no stub for {task}"), model_name="stub-model-1")
+        if task == "rebalancing_agent":  # many requests, each answered from the conversation so far
+            return FakeChatModel(then=handler, model_name="stub-model-1")
         return FakeChatModel(lambda request: handler(request.payload), model_name="stub-model-1")
 
 
@@ -76,19 +78,48 @@ def ai(app, login, seeded):  # noqa: F811
     return state
 
 
+def claim_for(insight: dict) -> dict:
+    """A justification that grounds: it quotes the Insight's own passage and carries no number."""
+    return {
+        "text": f"Research is {insight['direction']} on {insight['subject']}.",
+        "asset": insight["subject"],
+        "citations": [
+            {
+                "kind": "report",
+                "report_id": insight["report_id"],
+                "page": insight["page"],
+                "quote": insight["passage"],
+            }
+        ],
+    }
+
+
+def scripted_agent(sizes: dict[str, str], justify: Callable[[dict], dict] = claim_for, **extra):
+    """A Rebalancing Agent script: read the Insights, then submit a size per subject name (absent: skip) with a
+    justification. `extra` fields are sent on every choice, as a model that adds its own would."""
+
+    def reply(request: ChatRequest) -> Step:
+        returned = request.tool_returns
+        if "get_insights" not in returned:
+            return call("get_insights")
+        offered = json.loads(str(returned["get_insights"]))["insights"]
+        tilts = [
+            {
+                "insight_id": i["id"],
+                "size": sizes.get(i["subject"].replace(" ", "_"), "skip"),
+                "justification": justify(i),
+                **extra,
+            }
+            for i in offered
+        ]
+        return call("submit_plan", tilts=tilts)
+
+    return reply
+
+
 def tilt_for(ai, **sizes):
-    """A stub tilt reply choosing a size (skip, half or full) per subject name (equity="full", Information_Technology=...)."""
-
-    def reply(payload):
-        return {
-            "choices": [
-                {"insight_id": ins["id"], "size": sizes[key], "reason": "fits this Portfolio"}
-                for ins in payload["insights"]
-                if (key := ins["subject"].replace(" ", "_")) in sizes
-            ]
-        }
-
-    ai.stub.tilt = reply
+    """Script the agent to choose a size (skip, half or full) per subject name (equity="full", Information_Technology=...)."""
+    ai.stub.agent = scripted_agent(sizes)
 
 
 def equity_buy_pct(rec):
@@ -139,8 +170,9 @@ def test_a_full_tilt_is_sized_by_confidence_and_clipped_to_the_risk_profile_boun
             "direction": "positive",
             "confidence": "high",
             "size": "full",
-            "reason": "fits this Portfolio",
+            "reason": "Research is positive on Information Technology.",
             "pp": 2.0,
+            "claim": {"text": "Research is positive on Information Technology.", "grounded": True, "issues": []},
         }
     ]
     xlk = next(line for line in rec["trade_lines"] if line["symbol"] == "XLK" and line["side"] == "buy")
@@ -166,16 +198,14 @@ def test_without_a_class_tilt_there_is_no_tilted_target(ai):
 
 def test_without_a_tilt_the_rule_based_recommendation_has_no_equity_trades(ai):
     ai.approve("equity")
-    ai.stub.tilt = lambda payload: {"choices": []}
+    tilt_for(ai, equity="skip")
     rec = ai.run()
-    assert equity_buy_pct(rec) == 0 and rec["research"]["tilt"]["entries"] == []
+    assert equity_buy_pct(rec) == 0 and [e["allowed_pp"] for e in rec["research"]["tilt"]["entries"]] == [0.0]
 
 
 def test_a_figure_the_model_adds_is_ignored(ai):
     ai.approve("equity")
-    ai.stub.tilt = lambda p: {
-        "choices": [{"insight_id": i["id"], "size": "skip", "reason": "no", "tilt_pp": 5.0} for i in p["insights"]]
-    }
+    ai.stub.agent = scripted_agent({"equity": "skip"}, tilt_pp=5.0)
     e = entry(ai.run(), "equity")
     assert (e["sized_pp"], e["allowed_pp"]) == (0.0, 0.0)
 
@@ -184,24 +214,16 @@ def test_choice_and_allowed_tilt_are_in_the_audit_chain(app, ai):
     ai.approve("equity")
     tilt_for(ai, equity="full")
     rec = ai.run()
-    proposed, applied = audit_events(app, rec["id"], "research_tilt_proposed", "research_tilt_applied")
-    assert (proposed.actor_kind, proposed.model, proposed.prompt_version) == (
-        "system",
-        "stub-model-1",
-        "research_tilt@v2",
-    )
-    assert json.loads(proposed.payload_json)["tilts"] == [
-        {"insight_id": ai.ids["equity"], "subject": "equity", "size": "full", "reason": "fits this Portfolio"}
-    ]
-    payload = json.loads(applied.payload_json)
-    assert (
-        payload["bound_pp"] == 1.0
-        and payload["tilts"][0]["sized_pp"] == 1.0
-        and payload["tilts"][0]["allowed_pp"] == 1.0
-    )
-    assert json.loads(applied.parent_ids_json) == [proposed.id]
+    ran, validated = audit_events(app, rec["id"], "rebalancing_agent_ran", "rebalancing_plan_validated")
+    assert (ran.actor_kind, ran.model, ran.prompt_version) == ("system", "scripted", "rebalancing_agent@v1")
+    assert json.loads(ran.payload_json)["outcome"] == "submitted"
+    payload = json.loads(validated.payload_json)
+    assert payload["status"] == "validated" and payload["rejection_reasons"] == []
+    assert payload["options"]["tilts"] == [{"insight_id": ai.ids["equity"], "size": "full"}]
+    assert payload["allowed_tilts"][0]["sized_pp"] == 1.0 and payload["allowed_tilts"][0]["allowed_pp"] == 1.0
+    assert json.loads(validated.parent_ids_json) == [ran.id]
     drafted = audit_events(app, rec["id"], "recommendation_drafted")[0]
-    assert applied.id in json.loads(drafted.parent_ids_json)
+    assert {ran.id, validated.id} == set(json.loads(drafted.parent_ids_json))
 
 
 def test_the_bound_and_the_confidence_table_are_configurable(login, ai):
@@ -236,28 +258,30 @@ def test_sector_tilt_within_bound_switches_spy_into_the_sector_etf(ai):
 
 def test_pending_and_rejected_insights_cannot_influence_a_tilt(app, ai):
     ai.approve("Information Technology")  # Utilities (pending) and equity (pending) are not approved
-    tilt_for(ai, Information_Technology="full")
-    sent = []
+    shown = []
 
-    def reply(p):
-        sent.append(p)
-        return {
-            "choices": [
-                {"insight_id": ai.ids["Utilities"], "size": "full", "reason": "x"},
-                {"insight_id": ai.ids["equity"], "size": "full", "reason": "x"},
-                {"insight_id": ai.ids["Information Technology"], "size": "half", "reason": "x"},
-            ]
-        }
+    def agent(request):
+        returned = request.tool_returns
+        if "get_insights" not in returned:
+            return call("get_insights")
+        offered = json.loads(str(returned["get_insights"]))["insights"]
+        shown.append({i["id"] for i in offered})
+        tilts = [{"insight_id": i["id"], "size": "half", "justification": claim_for(i)} for i in offered]
+        if "submit_plan" not in returned:  # first try: also choose for the Insights it was never offered
+            unoffered = [ai.ids["Utilities"], ai.ids["equity"]]
+            tilts += [{"insight_id": n, "size": "full", "justification": claim_for(offered[0])} for n in unoffered]
+        return call("submit_plan", tilts=tilts)
 
-    ai.stub.tilt = reply
+    ai.stub.agent = agent
     rec = ai.run()
-    assert {i["id"] for i in sent[0]["insights"]} == {
-        ai.ids["Information Technology"]
-    }  # the LLM is only shown approved
+    assert shown[0] == {ai.ids["Information Technology"]}  # the agent is only shown approved Insights
     assert [e["subject"] for e in rec["research"]["tilt"]["entries"]] == ["Information Technology"]
-    assert equity_buy_pct(rec) < 1.2  # the equity choice was dropped, only the 1 pp technology switch remains
-    dropped = json.loads(audit_events(app, rec["id"], "research_tilt_applied")[0].payload_json)["dropped"]
-    assert {d["insight_id"] for d in dropped} == {ai.ids["Utilities"], ai.ids["equity"]}
+    assert equity_buy_pct(rec) < 1.2  # the equity choice never applied, only the 1 pp technology switch remains
+    (validated,) = audit_events(app, rec["id"], "rebalancing_plan_validated")
+    reasons = json.loads(validated.payload_json)["rejection_reasons"]
+    assert {ai.ids["Utilities"], ai.ids["equity"]} == {
+        int(r.split()[1].rstrip(":")) for r in reasons[0] if r.startswith("Insight")
+    }
 
 
 def test_no_llm_call_without_approved_insights(ai):
@@ -269,15 +293,15 @@ def test_no_llm_call_without_approved_insights(ai):
 # --- LLM failure falls back to the plain rule-based Recommendation ---------------------------------------------------
 
 
-def test_tilt_failure_falls_back_to_the_rule_based_recommendation_and_is_audited(app, ai):
+def test_agent_failure_falls_back_to_the_rule_based_recommendation_and_is_audited(app, ai):
     ai.approve("equity")
-    ai.stub.tilt = None  # the provider is unreachable
+    ai.stub.agent = None  # the provider is unreachable
     rec = ai.run()
     assert equity_buy_pct(rec) == 0 and rec["research"]["tilt"]["status"] == "failed"
-    assert rec["trade_lines"], "the Recommendation still exists"
-    (failed,) = audit_events(app, rec["id"], "research_tilt_proposed")
-    assert json.loads(failed.payload_json)["status"] == "failed"
-    assert not audit_events(app, rec["id"], "research_tilt_applied")
+    assert rec["source"] == "rule_based_fallback" and rec["trade_lines"], "the Recommendation still exists"
+    (failed,) = audit_events(app, rec["id"], "rebalancing_agent_ran")
+    assert json.loads(failed.payload_json)["outcome"] == "fallback"
+    assert not audit_events(app, rec["id"], "rebalancing_plan_validated")
 
 
 # --- rationale and memo: engine numbers, grounded claims only --------------------------------------------------------

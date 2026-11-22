@@ -54,7 +54,7 @@ class LlmClient(Protocol):
 
 ```text
 task             Which business capability is calling
-prompt_version   For example, research_tilt@v1
+prompt_version   For example, rebalancing_agent@v1
 system           System instructions
 user             Business input/context
 schema           Expected JSON reply schema

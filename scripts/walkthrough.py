@@ -334,7 +334,7 @@ class Walkthrough:
         v2 = out["recommendation"]
         self.check(
             "a modification is saved as a new linked version",
-            v2["version"] == 2 and v2["parent_id"] == v1["id"],
+            v2["version"] == v1["version"] + 1 and v2["parent_id"] == v1["id"],
             f"v{v2['version']} parent {v2['parent_id']}",
         )
         self.check(

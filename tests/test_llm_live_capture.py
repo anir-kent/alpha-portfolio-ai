@@ -67,7 +67,10 @@ def live_app(app, settings, monkeypatch):
 
 
 def task_of(request: httpx.Request) -> str:
-    return json.loads(request.content)["response_format"]["json_schema"]["name"]
+    body = json.loads(request.content)
+    if "response_format" not in body:  # a tool-calling request: the Rebalancing Agent's loop
+        return "rebalancing_agent"
+    return body["response_format"]["json_schema"]["name"]
 
 
 def as_role(app, role) -> TestClient:
@@ -207,11 +210,11 @@ def test_a_reply_that_is_not_json_is_an_ok_exchange_that_keeps_the_raw_reply_and
 # --- inside an Analysis Run: Exchanges go through the run's own session, before each step's Audit Event -----------
 
 STEP_REPLIES = {  # task -> what the provider answers; replies a step rejects are still `ok` Exchanges
-    "research_tilt": '{"choices": []}',
+    "rebalancing_agent": "Nothing to submit.",  # a reply with no tool call: the run ends as a fallback
     "recommendation_narrative": '{"claims": []}',
     "priority_narrative": '{"claims": []}',
 }
-STEP_EVENTS = {"research_tilt_proposed", "memo_generated", "priority_narrative_generated"}
+STEP_EVENTS = {"rebalancing_agent_ran", "memo_generated", "priority_narrative_generated"}
 
 
 def step_events(app) -> list[dict]:
@@ -231,7 +234,8 @@ def test_inside_an_analysis_run_every_live_request_is_an_exchange_its_step_event
     for payload in events:
         (ref,) = payload["exchanges"]  # a Trajectory of one
         ex = auditor.get(f"/api/llm/exchanges/{ref['exchange_id']}").json()
-        assert (ex["hash"], ex["outcome"], ex["graph_node"]) == (ref["exchange_hash"], "ok", "generate")
+        node = "agent" if payload.get("outcome") == "fallback" else "generate"
+        assert (ex["hash"], ex["outcome"], ex["graph_node"]) == (ref["exchange_hash"], "ok", node)
         request, response = next(p for p in unmatched if json.loads(p[0].content)["messages"] == ex["messages"])
         unmatched.remove((request, response))
         assert ex["task"] == task_of(request) and ex["raw_reply"] == STEP_REPLIES[ex["task"]]

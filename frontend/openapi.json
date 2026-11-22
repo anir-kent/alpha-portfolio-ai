@@ -665,8 +665,8 @@
                     "analysis_run_started",
                     "priority_scored",
                     "suitability_evaluated",
-                    "research_tilt_proposed",
-                    "research_tilt_applied",
+                    "rebalancing_agent_ran",
+                    "rebalancing_plan_validated",
                     "recommendation_drafted",
                     "memo_generated",
                     "priority_narrative_generated",
@@ -2005,7 +2005,7 @@
           "step": {
             "type": "string",
             "enum": [
-              "tilt",
+              "agent",
               "memo"
             ],
             "title": "Step"
@@ -2709,6 +2709,32 @@
         ],
         "title": "CaptureHealth"
       },
+      "ChoiceClaimOut": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "grounded": {
+            "type": "boolean",
+            "title": "Grounded"
+          },
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Issues"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "grounded",
+          "issues"
+        ],
+        "title": "ChoiceClaimOut"
+      },
       "Claim": {
         "properties": {
           "text": {
@@ -3314,6 +3340,18 @@
               "fund": 2.0,
               "cash": 0.0
             }
+          },
+          "agent_request_budget": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Agent Request Budget",
+            "default": 10
+          },
+          "agent_concurrency": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Agent Concurrency",
+            "default": 4
           }
         },
         "type": "object",
@@ -3495,6 +3533,30 @@
               }
             ],
             "title": "Cost Bps"
+          },
+          "agent_request_budget": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Request Budget"
+          },
+          "agent_concurrency": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent Concurrency"
           }
         },
         "type": "object",
@@ -5878,6 +5940,48 @@
         ],
         "title": "QueueRow"
       },
+      "ReasonClaimOut": {
+        "properties": {
+          "insight_id": {
+            "type": "integer",
+            "title": "Insight Id"
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "skip",
+              "half",
+              "full"
+            ],
+            "title": "Size"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "grounded": {
+            "type": "boolean",
+            "title": "Grounded"
+          },
+          "issues": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Issues"
+          }
+        },
+        "type": "object",
+        "required": [
+          "insight_id",
+          "size",
+          "text",
+          "grounded",
+          "issues"
+        ],
+        "title": "ReasonClaimOut",
+        "description": "The Rebalancing Agent's justification of one choice, after the Grounded check: shown flagged when it failed."
+      },
       "RecommendationOut": {
         "properties": {
           "id": {
@@ -5989,6 +6093,15 @@
           "approval": {
             "$ref": "#/components/schemas/ApprovalOut"
           },
+          "source": {
+            "type": "string",
+            "enum": [
+              "rule_based",
+              "agent",
+              "rule_based_fallback"
+            ],
+            "title": "Source"
+          },
           "research": {
             "anyOf": [
               {
@@ -6022,6 +6135,7 @@
           "post_trade_drift",
           "tilted_target",
           "approval",
+          "source",
           "research"
         ],
         "title": "RecommendationOut"
@@ -6476,6 +6590,7 @@
               "load_inputs",
               "score_portfolios",
               "record_run",
+              "rebalancing_agents",
               "priority_narratives",
               "recommendation_narratives"
             ],
@@ -6550,6 +6665,17 @@
               }
             ],
             "title": "Total"
+          },
+          "fallbacks": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fallbacks"
           }
         },
         "type": "object",
@@ -7153,6 +7279,16 @@
           "pp": {
             "type": "number",
             "title": "Pp"
+          },
+          "claim": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ChoiceClaimOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -7512,6 +7648,14 @@
             },
             "type": "array",
             "title": "Insight Ids"
+          },
+          "claims": {
+            "items": {
+              "$ref": "#/components/schemas/ReasonClaimOut"
+            },
+            "type": "array",
+            "title": "Claims",
+            "default": []
           }
         },
         "type": "object",

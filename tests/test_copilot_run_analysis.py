@@ -113,6 +113,7 @@ def test_approve_runs_the_analysis_and_the_turn_carries_on_with_the_new_current_
         "load_inputs",
         "score_portfolios",
         "record_run",
+        "rebalancing_agents",
         "priority_narratives",
         "recommendation_narratives",
     ]

@@ -24,12 +24,12 @@ def step_call(task: str, user: str = "{}") -> LlmRequest:
 
 def test_a_request_knows_its_steps_task_prompt_version_reply_schema_and_graph_node(tmp_path: Path) -> None:
     model = FakeChatModel({"n": 1})
-    llm(tmp_path, model).complete(step_call("research_tilt"))
+    llm(tmp_path, model).complete(step_call("rebalancing_agent"))
     (request,) = model.requests
-    assert (request.task, request.prompt_version) == ("research_tilt", "research_tilt@v1")
+    assert (request.task, request.prompt_version) == ("rebalancing_agent", "rebalancing_agent@v1")
     assert request.metadata["langgraph_node"] == "generate"
     assert request.response_format["json_schema"]["schema"]["properties"] == {"n": {}}
-    assert request.step_call() == step_call("research_tilt")  # the step call, recovered from what was sent
+    assert request.step_call() == step_call("rebalancing_agent")  # the step call, recovered from what was sent
 
 
 def test_a_scripted_step_can_be_computed_from_the_request_it_answers(tmp_path: Path) -> None:
@@ -44,19 +44,19 @@ def test_a_then_step_answers_every_request_after_the_script(tmp_path: Path) -> N
 
 def test_by_task_answers_a_scripted_task_from_its_fake_and_passes_any_other_on(tmp_path: Path) -> None:
     fallback = FakeChatModel(then={"from": "fallback"}, model_name="fallback")
-    routed = ByTask(fallback, research_tilt=FakeChatModel(then={"from": "script"}, model_name="script"))
+    routed = ByTask(fallback, rebalancing_agent=FakeChatModel(then={"from": "script"}, model_name="script"))
     client = llm(tmp_path, routed)
-    tilt, other = client.complete(step_call("research_tilt")), client.complete(step_call("insight_extraction"))
+    tilt, other = client.complete(step_call("rebalancing_agent")), client.complete(step_call("insight_extraction"))
     assert (tilt.content, tilt.model) == ({"from": "script"}, "script")
     assert (other.content, other.model) == ({"from": "fallback"}, "fallback")
-    assert routed.tasks == ["research_tilt", "insight_extraction"]
+    assert routed.tasks == ["rebalancing_agent", "insight_extraction"]
 
 
 def test_an_exhausted_script_fails_the_test_even_behind_capture(tmp_path: Path) -> None:
     client = llm(tmp_path, FakeChatModel({"n": 1}))
-    client.complete(step_call("research_tilt"))
+    client.complete(step_call("rebalancing_agent"))
     with pytest.raises(pytest.fail.Exception, match="script has 1 step"):
-        client.complete(step_call("research_tilt"))
+        client.complete(step_call("rebalancing_agent"))
 
 
 def test_a_script_callback_assertion_fails_the_test_even_behind_capture(tmp_path: Path) -> None:
@@ -65,18 +65,18 @@ def test_a_script_callback_assertion_fails_the_test_even_behind_capture(tmp_path
         return {"n": 1}
 
     with pytest.raises(pytest.fail.Exception, match="unexpected task"):
-        llm(tmp_path, FakeChatModel(wrong_request)).complete(step_call("research_tilt"))
+        llm(tmp_path, FakeChatModel(wrong_request)).complete(step_call("rebalancing_agent"))
 
 
 def test_an_intentionally_scripted_provider_error_is_captured_as_an_llm_failure(tmp_path: Path) -> None:
     with pytest.raises(LlmError, match="provider broke") as failed:
-        llm(tmp_path, FakeChatModel(RuntimeError("provider broke"))).complete(step_call("research_tilt"))
+        llm(tmp_path, FakeChatModel(RuntimeError("provider broke"))).complete(step_call("rebalancing_agent"))
     assert failed.value.exchange_id is not None
 
 
 def test_an_invalid_script_step_fails_the_test_even_behind_capture(tmp_path: Path) -> None:
     with pytest.raises(pytest.fail.Exception, match="not a script step"):
-        llm(tmp_path, FakeChatModel(lambda request: None)).complete(step_call("research_tilt"))
+        llm(tmp_path, FakeChatModel(lambda request: None)).complete(step_call("rebalancing_agent"))
 
 
 def test_it_scripts_a_tool_calling_turn_as_the_documented_fake_does() -> None:

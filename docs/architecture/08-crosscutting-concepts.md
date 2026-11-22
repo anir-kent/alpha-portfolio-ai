@@ -25,7 +25,7 @@ The rules every component follows. Each subsection states the rule, where it is 
 | Prompt | Version | Logged as |
 | --- | --- | --- |
 | `insight_extraction` | `v2` | `insight_extraction@v2` |
-| `research_tilt` | `v2` | `research_tilt@v2` |
+| `rebalancing_agent` | `v1` | `rebalancing_agent@v1` |
 | `recommendation_narrative` | `v1` | `recommendation_narrative@v1` |
 | `priority_narrative` | `v1` | `priority_narrative@v1` |
 | `assistant_answer` | `v7` | `assistant_answer@v7` |

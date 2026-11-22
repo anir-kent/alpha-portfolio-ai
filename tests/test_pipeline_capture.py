@@ -104,7 +104,7 @@ def test_calls_through_a_trajectory_view_share_one_trajectory_in_call_order(app,
 
     serve_chat(app, FakeChatModel(then={"answer": "ok"}))
     turn = app.state.llm.trajectory()
-    request = LlmRequest("research_tilt", "research_tilt@v1", "system", "user", {"type": "object"})
+    request = LlmRequest("rebalancing_agent", "rebalancing_agent@v1", "system", "user", {"type": "object"})
     first, second = turn.complete(request), turn.complete(request)
     auditor = login("auditor")
     exchanges = [auditor.get(f"/api/llm/exchanges/{r.exchange_id}").json() for r in (first, second)]

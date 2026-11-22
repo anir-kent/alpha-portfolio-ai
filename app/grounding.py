@@ -107,27 +107,48 @@ def drift_figures(scope: str, rows: Iterable[dict]) -> dict[str, float]:
     return {f"{scope}.{row['asset_class']}.{key}": row[key] for row in rows for key in DRIFT_KEYS}
 
 
-def engine_figures(db: Session, rec: RecommendationRow) -> dict[str, float]:
-    """Every number the engine produced for this Recommendation, by name."""
+def plan_figures(
+    *,
+    total_value: float,
+    turnover_pct: float,
+    trade_lines: list[dict],
+    post_trade_drift: list[dict],
+    tilt_bound_pp: float | None = None,
+    tilt_entries: Iterable[dict] = (),
+) -> dict[str, float]:
+    """The figures of a plan's priced Trade Lines, post-trade drift and Research Tilt, by name: what a stored
+    Recommendation exposes and what the Rebalancing Agent's what-if shows it, so a Claim can cite either."""
     f: dict[str, float] = {
-        "total_value": rec.total_value,
-        "turnover_pct": rec.turnover_pct,
-        "trade_line_count": float(len(json.loads(rec.trade_lines_json))),
+        "total_value": total_value,
+        "turnover_pct": turnover_pct,
+        "trade_line_count": float(len(trade_lines)),
     }
-    for line in json.loads(rec.trade_lines_json):
+    for line in trade_lines:
         base = f"trade_line.{line['symbol']}"
         for key in ("amount", "quantity", "pct_of_portfolio"):  # one symbol may trade in several Accounts
             f[f"{base}.{key}"] = f.get(f"{base}.{key}", 0.0) + line[key]
         f.setdefault(f"{base}.price", line["price"])
-    f.update(drift_figures("post_trade_drift", json.loads(rec.post_trade_drift_json)))
-    tilt = db.get(RecommendationTiltRow, rec.id)
-    if (
-        tilt is not None and tilt.status == "ok"
-    ):  # what the AI's choices sized to and the engine allowed are engine-owned figures
-        f["tilt.bound_pp"] = tilt.bound_pp
-        for e in research_tilt.stored_entries(tilt):
+    f.update(drift_figures("post_trade_drift", post_trade_drift))
+    if tilt_bound_pp is not None:  # what the agent's choices sized to and the engine allowed are engine-owned figures
+        f["tilt.bound_pp"] = tilt_bound_pp
+        for e in tilt_entries:
             for key in ("exposure_pct", "sized_pp", "allowed_pp"):
                 f[f"tilt.{e['subject']}.{key}"] = e[key]
+    return f
+
+
+def engine_figures(db: Session, rec: RecommendationRow) -> dict[str, float]:
+    """Every number the engine produced for this Recommendation, by name."""
+    tilt = db.get(RecommendationTiltRow, rec.id)
+    ok = tilt is not None and tilt.status == "ok"
+    f = plan_figures(
+        total_value=rec.total_value,
+        turnover_pct=rec.turnover_pct,
+        trade_lines=json.loads(rec.trade_lines_json),
+        post_trade_drift=json.loads(rec.post_trade_drift_json),
+        tilt_bound_pp=tilt.bound_pp if tilt is not None and ok else None,
+        tilt_entries=research_tilt.stored_entries(tilt) if tilt is not None and ok else (),
+    )
     prio = db.get(PriorityResultRow, (rec.run_id, rec.client_id))
     if prio is not None:
         f["priority_score"], f["portfolio_drift_pp"] = prio.score, prio.portfolio_drift_pp

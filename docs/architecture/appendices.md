@@ -44,7 +44,7 @@ The inventory below is checked against [the prompt registry](../../app/prompts.p
 | Task | Prompt version | Permitted model contribution |
 | --- | --- | --- |
 | Report Insight extraction | `insight_extraction@v1` | Propose subject, direction, confidence and verbatim page evidence; starts pending review |
-| Research Tilt | `research_tilt@v2` | Choose skip, half or full per supplied approved Insight on a held subject; code sizes it from the Insight's confidence, nets, bounds and caps it |
+| Rebalancing Agent | `rebalancing_agent@v1` | A tool loop: choose skip, half or full per approved Insight on a held subject, with a justification Claim; code sizes it from the Insight's confidence, nets, bounds, caps and validates the plan |
 | Recommendation memo | `recommendation_narrative@v1` | Explain the engine's Recommendation through cited Claims |
 | Queue narrative | `priority_narrative@v1` | Explain priority through cited Claims; cannot re-score or rank Clients |
 | Copilot Answer and platform brief | `assistant_answer@v7` | Explain platform/screen/lookup data and Copilot Function results; choose and chain Copilot Functions (Advisors only) and Suggested Questions and Functions; bounded requests, one possible self-correction |
@@ -286,8 +286,8 @@ The body retains the architectural decisions and review gates. These source-link
 | `analysis_run_started` |
 | `priority_scored` |
 | `suitability_evaluated` |
-| `research_tilt_proposed` |
-| `research_tilt_applied` |
+| `rebalancing_agent_ran` |
+| `rebalancing_plan_validated` |
 | `recommendation_drafted` |
 | `memo_generated` |
 | `priority_narrative_generated` |
@@ -334,6 +334,13 @@ The body retains the architectural decisions and review gates. These source-link
 | `suitability.taxable_gain_pct` | 15 |
 | `suitability.warn_ratio` | 0.9 |
 | `default_lot_method` | hifo |
+| `allow_short_term_gains` | True |
+| `short_term_gain_budget` | None |
+| `min_trade_amount` | 1000 |
+| `partial_destination_fraction` | 0.5 |
+| `cost_bps` | equity 5, fund 2, cash 0 |
+| `agent_request_budget` | 10 |
+| `agent_concurrency` | 4 |
 
 <!-- END GENERATED: config-defaults -->
 

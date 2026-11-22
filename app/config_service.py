@@ -105,6 +105,8 @@ class Config(BaseModel):
         default=0.5, gt=0, le=1
     )  # "partial" stops within this share of the warn threshold
     cost_bps: dict[str, float] = {"equity": 5.0, "fund": 2.0, "cash": 0.0}  # estimated trading cost by Instrument kind
+    agent_request_budget: int = Field(default=10, ge=1)  # model requests one Rebalancing Agent may make per Portfolio
+    agent_concurrency: int = Field(default=4, ge=1)  # Portfolios whose Rebalancing Agents run at the same time
 
     @model_validator(mode="after")
     def _tilt_tables_complete(self):
@@ -136,6 +138,8 @@ class ConfigUpdate(BaseModel):
     min_trade_amount: float | None = Field(default=None, ge=0)
     partial_destination_fraction: float | None = Field(default=None, gt=0, le=1)
     cost_bps: dict[str, float] | None = None
+    agent_request_budget: int | None = Field(default=None, ge=1)
+    agent_concurrency: int | None = Field(default=None, ge=1)
 
     @model_validator(mode="after")
     def _tilt_tables_known(self):
