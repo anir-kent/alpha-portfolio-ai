@@ -31,8 +31,8 @@ const LOT_METHODS = [
 
 type ComponentsConfigUpdate = components["schemas"]["ConfigUpdate"];
 
-/** Research Tilt sizing: pp at a full tilt by Insight confidence, the bound per Risk Profile, and the total cap multiple. */
-function TiltSettings({ canEdit }: { canEdit: boolean }) {
+/** The config and a number field that saves its setting when it loses focus; a blank `optional` field sends null. */
+function useConfigEditor(canEdit: boolean) {
   const qc = useQueryClient();
   const cfg = useQuery({
     queryKey: ["config"],
@@ -43,14 +43,20 @@ function TiltSettings({ canEdit }: { canEdit: boolean }) {
     },
   });
   const save = useMutation({
-    mutationFn: async (body: components["schemas"]["ConfigUpdate"]) => {
+    mutationFn: async (body: ComponentsConfigUpdate) => {
       const { data, error } = await api.PATCH("/api/config", { body });
       if (error || !data) throw new Error("Could not save the setting");
       return data;
     },
     onSuccess: () => qc.invalidateQueries({ queryKey: ["config"] }),
   });
-  const field = (id: string, label: string, value: number | undefined, body: (v: number) => ComponentsConfigUpdate) => (
+  const field = (
+    id: string,
+    label: string,
+    value: number | null | undefined,
+    body: (v: number | null) => ComponentsConfigUpdate,
+    optional = false,
+  ) => (
     <Fragment key={id}>
       <label htmlFor={id} className="text-ink-3">
         {label}
@@ -59,18 +65,25 @@ function TiltSettings({ canEdit }: { canEdit: boolean }) {
         id={id}
         key={`${id}-${value}`}
         type="number"
-        step="0.1"
+        step="any"
         min="0"
         className="field max-w-[8rem]"
-        defaultValue={value}
+        defaultValue={value ?? ""}
+        placeholder={optional ? "no limit" : undefined}
         disabled={!canEdit || !cfg.data || save.isPending}
         onBlur={(e) => {
-          const v = Number(e.target.value);
-          if (e.target.value !== "" && v !== value) save.mutate(body(v));
+          const v = e.target.value === "" ? null : Number(e.target.value);
+          if (v !== (value ?? null) && (v !== null || optional)) save.mutate(body(v));
         }}
       />
     </Fragment>
   );
+  return { cfg, save, field };
+}
+
+/** Research Tilt sizing: pp at a full tilt by Insight confidence, the bound per Risk Profile, and the total cap multiple. */
+function TiltSettings({ canEdit }: { canEdit: boolean }) {
+  const { cfg, save, field } = useConfigEditor(canEdit);
   const c = cfg.data;
   return (
     <Panel title="Research Tilt sizing" label="Research Tilt sizing">
@@ -80,18 +93,69 @@ function TiltSettings({ canEdit }: { canEdit: boolean }) {
         <div className="grid grid-cols-[11rem_1fr] items-center gap-y-1">
           {(["low", "medium", "high"] as const).map((k) =>
             field(`tilt-confidence-${k}`, `Full tilt, ${k} confidence (pp)`, c?.tilt_confidence_pp[k], (v) => ({
-              tilt_confidence_pp: { [k]: v },
+              tilt_confidence_pp: { [k]: v ?? 0 },
             })),
           )}
           {(["conservative", "moderate", "growth", "aggressive"] as const).map((k) =>
-            field(`tilt-bound-${k}`, `Bound, ${k} (pp)`, c?.tilt_bound_pp[k], (v) => ({ tilt_bound_pp: { [k]: v } })),
+            field(`tilt-bound-${k}`, `Bound, ${k} (pp)`, c?.tilt_bound_pp[k], (v) => ({
+              tilt_bound_pp: { [k]: v ?? 0 },
+            })),
           )}
           {field("tilt-cap", "Total cap (× bound)", c?.tilt_total_cap_multiple, (v) => ({
-            tilt_total_cap_multiple: v,
+            tilt_total_cap_multiple: v ?? undefined,
           }))}
           <p className="col-span-2 text-ink-3">
             The AI chooses skip, half or full per Insight; the engine sizes it from these figures. Applies from the next
             Analysis Run and is recorded in its config.
+          </p>
+          {save.isError && <ErrorLine>{save.error.message}</ErrorLine>}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
+/** Trade settings: what a plan may trade and what it costs. Only the Platform Owner can change them. */
+function TradeSettings({ canEdit }: { canEdit: boolean }) {
+  const { cfg, save, field } = useConfigEditor(canEdit);
+  const c = cfg.data;
+  return (
+    <Panel title="Trade settings" label="Trade settings">
+      {cfg.isError ? (
+        <ErrorLine>{cfg.error.message}</ErrorLine>
+      ) : (
+        <div className="grid grid-cols-[11rem_1fr] items-center gap-y-1">
+          <label htmlFor="allow-short-term-gains" className="text-ink-3">
+            Allow short-term gains
+          </label>
+          <input
+            id="allow-short-term-gains"
+            type="checkbox"
+            className="size-4"
+            checked={c?.allow_short_term_gains ?? true}
+            disabled={!canEdit || !c || save.isPending}
+            onChange={(e) => save.mutate({ allow_short_term_gains: e.target.checked })}
+          />
+          {field(
+            "short-term-gain-budget",
+            "Short-term gain budget ($)",
+            c?.short_term_gain_budget,
+            (v) => ({ short_term_gain_budget: v }),
+            true,
+          )}
+          {field("min-trade-amount", "Minimum trade amount ($)", c?.min_trade_amount, (v) => ({
+            min_trade_amount: v ?? undefined,
+          }))}
+          {field("partial-fraction", "Partial destination (× warn)", c?.partial_destination_fraction, (v) => ({
+            partial_destination_fraction: v ?? undefined,
+          }))}
+          {(["equity", "fund", "cash"] as const).map((k) =>
+            field(`cost-bps-${k}`, `Cost, ${k} (bps)`, c?.cost_bps[k], (v) => ({ cost_bps: { [k]: v ?? 0 } })),
+          )}
+          <p className="col-span-2 text-ink-3">
+            A sell that would realise short-term gain when they are not allowed, or past the budget, is deferred. A
+            partial destination stops once a class is within this share of its warn threshold of the Tilted Target.
+            Lines below the minimum are skipped. Applies from the next Analysis Run and is recorded in its config.
           </p>
           {save.isError && <ErrorLine>{save.error.message}</ErrorLine>}
         </div>
@@ -336,6 +400,7 @@ export function GovernancePage({
 
       <TaxSettings canEdit={canEditSettings} />
       <TiltSettings canEdit={canEditSettings} />
+      <TradeSettings canEdit={canEditSettings} />
 
       <Panel
         title="Adversarial fixtures"

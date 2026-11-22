@@ -10,14 +10,13 @@ at every required step.
 """
 
 import json
-from dataclasses import dataclass
+import logging
 from datetime import UTC, date, datetime
-from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import approvals, audit, portfolio_view, rebalance, research_tilt, suitability
+from app import approvals, audit, plan_engine, portfolio_view, rebalance, research_tilt, suitability
 from app.config_service import Config
 from app.db import (
     AccountRow,
@@ -29,11 +28,10 @@ from app.db import (
     RestrictionRow,
     TargetRow,
 )
-from app.drift import compute_drift
 from app.market_data import MarketData
 from app.rebalance import TradeLine
-from app.tax_lots import Realised
 
+logger = logging.getLogger(__name__)
 ENGINE = audit.Actor.system("rebalancing-engine")
 OPEN = ("pending_advisor", "pending_compliance", "pending_committee")  # a new analysis run supersedes these
 
@@ -46,13 +44,7 @@ class DecisionError(Exception):
         self.status = status
 
 
-@dataclass
-class Evaluation:
-    trade_lines: list[dict]
-    turnover_pct: float
-    total_value: float
-    suitability: list[suitability.RuleResult]
-    post_trade_drift: list[dict]
+Evaluation = plan_engine.Priced  # the priced Trade Lines of a plan
 
 
 def _now() -> str:
@@ -84,73 +76,10 @@ def evaluate_lines(
     as_of: date,
     tilted_target: dict[str, float] | None = None,
 ) -> Evaluation:
-    """Price the Trade Lines and run the Suitability Rules and drift on the post-trade Portfolio. Sells consume Tax Lots
-    by the configured lot method, the holding period measured from `as_of`; each sell reports its realised gain. With a
-    `tilted_target`, the drift is also measured against it."""
-    post, gains = rebalance.apply_with_gains(lines, rows, tax, market, as_of, cfg.default_lot_method)
-    total = sum(r["market_value"] for r in rows)
-    out: list[dict[str, Any]] = []
-    for line in lines:
-        inst = market.instrument(line.symbol)
-        amount = line.quantity * inst.price
-        realised = gains.get((line.account_id, line.symbol), Realised())
-        out.append(
-            {
-                "account_id": line.account_id,
-                "symbol": line.symbol,
-                "name": inst.name,
-                "side": line.side,
-                "quantity": line.quantity,
-                "price": inst.price,
-                "currency": inst.currency,
-                "amount": round(amount, 2),
-                "pct_of_portfolio": round(amount / total * 100, 2) if total else 0.0,
-                "reasons": [reason.as_dict() for reason in line.reasons],
-                "realised_short_gain": round(realised.short, 2),
-                "realised_long_gain": round(realised.long, 2),
-            }
-        )
-    gross = sum(x["amount"] for x in out)
-    post_total = sum(r["market_value"] for r in post)
-    by_class: dict[str, float] = {}
-    for r in post:
-        by_class[r["asset_class"]] = by_class.get(r["asset_class"], 0.0) + r["market_value"]
-    actual = {k: v / post_total for k, v in by_class.items()} if post_total else {}
-    band = cfg.tolerance_bands[client.risk_profile]
-    drift = compute_drift(actual, targets, band)
-    tilted = {d.asset_class: d for d in compute_drift(actual, tilted_target, band).classes} if tilted_target else {}
-    suit = suitability.evaluate(
-        post,
-        suitability.ClientContext(client.risk_profile, client.horizon_years, client.liquidity_needs_pct, restrictions),
-        cfg.suitability,
-        market,
-        realised_gain=sum(g.gain for g in gains.values()),
-    )
-    return Evaluation(
-        out,
-        round(gross / 2 / total * 100, 2) if total else 0.0,
-        total,
-        suit,
-        [
-            {
-                "asset_class": d.asset_class,
-                "actual_pct": round(d.actual_pct, 2),
-                "target_pct": round(d.target_pct, 2),
-                "signed_pp": round(d.signed_pp, 2),
-                "drift_pp": round(d.drift_pp, 2),
-                "status": d.status,
-                **(
-                    {
-                        "tilted_target_pct": round(tilted[d.asset_class].target_pct, 2),
-                        "tilted_signed_pp": round(tilted[d.asset_class].signed_pp, 2),
-                    }
-                    if tilted
-                    else {}
-                ),
-            }
-            for d in drift.classes
-        ],
-    )
+    """Price the Trade Lines and run the Suitability Rules, drift and cost on the post-trade Portfolio (the plan engine's
+    `price_lines`): sells consume Tax Lots by the configured lot method, the holding period measured from `as_of`."""
+    ctx = suitability.ClientContext(client.risk_profile, client.horizon_years, client.liquidity_needs_pct, restrictions)
+    return plan_engine.price_lines(lines, rows, ctx, targets, tax, cfg, market, as_of, tilted_target)
 
 
 def _summary(drift_rows: list[dict], ev: Evaluation, tilt: "research_tilt.Assessment | None" = None) -> str:
@@ -175,7 +104,7 @@ def _summary(drift_rows: list[dict], ev: Evaluation, tilt: "research_tilt.Assess
     )
     return (
         f"Rebalance to target: {moves}. {sells} sell and {len(ev.trade_lines) - sells} buy Trade Lines, "
-        f"turnover {ev.turnover_pct:.1f}% of the Portfolio. {basis}{untraded}"
+        f"turnover {ev.turnover_pct:.1f}% of the Portfolio, estimated cost ${ev.total_cost:,.2f}. {basis}{untraded}"
     )
 
 
@@ -230,41 +159,35 @@ def draft(
 
     An engine-bounded Research Tilt (already clipped, see app.research_tilt) shifts the Asset-Class targets the Trade Lines
     aim at and adds sector switches inside equity; tolerance and post-trade drift are still measured against the real target."""
-    restricted = {v for k, v in restrictions if k == "instrument"}
     usable = tilt if tilt is not None and tilt.status == "ok" else None
-    blocked: dict[str, str] = {}  # subject -> why its tilt cannot trade
-    class_tilts = []
-    for t in usable.tilts("asset_class") if usable is not None else []:
-        cause = rebalance.buy_blocked(t.subject, rows, restricted) if t.pp > 0 else None
-        if cause is None:
-            class_tilts.append(t)
-        else:  # a tilt that cannot buy must not shift the other classes' targets either
-            blocked[t.subject] = cause
-    sector_tilts = usable.tilts("sector") if usable is not None else []
-    tilted_target = (
-        research_tilt.tilted_targets(targets, {t.subject: t.pp for t in class_tilts}, usable.bound_pp)
-        if usable is not None
-        else targets
+    inputs = plan_engine.PlanInputs(
+        client.id,
+        client.risk_profile,
+        client.horizon_years,
+        client.liquidity_needs_pct,
+        rows,
+        targets,
+        restrictions,
+        tax,
+        cfg,
+        market,
+        as_of,
+        usable.insights if usable is not None else (),
     )
-    shown_target = tilted_target if class_tilts else None  # the Tilted Target, when a class tilt moved it
-    lines = rebalance.plan(rows, targets, restricted, market, drift, tilted_target, class_tilts)
+    evaluation, _ = plan_engine.with_required_deferrals(
+        inputs, plan_engine.Choices(tilts=tuple(usable.choices) if usable is not None else ())
+    )
+    for (
+        problem
+    ) in evaluation.validation_errors:  # the default choices should always validate: a failure is a bug to see
+        logger.warning("Plan for %s did not validate: %s", client.id, problem)
+    lines = evaluation.lines
     if not lines:
         return None
-    if sector_tilts:
-        post = rebalance.apply(lines, rows, tax, market, as_of, cfg.default_lot_method)
-        sleeve, sector_blocked = rebalance.sector_sleeve(
-            post,
-            sector_tilts,
-            restricted,
-            {v for k, v in restrictions if k == "sector"},
-            market,
-            sum(r["market_value"] for r in rows),
-        )
-        lines = rebalance.merge(lines, sleeve)
-        blocked |= sector_blocked
     if usable is not None:
-        usable.record_trades(lines, blocked)
-    ev = evaluate_lines(lines, rows, client, targets, restrictions, tax, cfg, market, as_of, shown_target)
+        usable.entries, usable.dropped = evaluation.tilt_entries, evaluation.dropped or usable.dropped
+        usable.record_trades(lines, evaluation.blocked)
+    ev = evaluation.priced
     pre = [
         {
             "asset_class": d.asset_class,
@@ -275,7 +198,7 @@ def draft(
         }
         for d in drift.classes
     ]
-    row = _row(client.id, run_id, 1, None, ENGINE.name, _summary(pre, ev, tilt), ev, shown_target)
+    row = _row(client.id, run_id, 1, None, ENGINE.name, _summary(pre, ev, tilt), ev, evaluation.tilted_target)
     db.add(row)
     db.flush()
     row.root_id = row.id

@@ -76,6 +76,7 @@ class Assessment:
     dropped: list[dict] = field(default_factory=list)
     proposed: list[dict] = field(default_factory=list)  # what the LLM chose, per Insight, as received
     cap_pp: float = 0.0  # the total cap on the sum of |tilt| in force
+    choices: list[Choice] = field(default_factory=list)  # the model's valid choices, for the plan engine to size
     model: str | None = None
     prompt_version: str = RESEARCH_TILT.label
     error: str | None = None
@@ -254,6 +255,7 @@ def assess(
         return result
     result.exchange = exchange_ref(response)
     result.status, result.model, result.prompt_version = "ok", response.model, response.prompt_version
+    result.choices = list(proposal.choices)
     result.proposed = [{"insight_id": c.insight_id, "size": c.size, "reason": c.reason} for c in proposal.choices]
     result.entries, result.dropped = size_tilts(
         proposal,

@@ -3272,6 +3272,48 @@
             ],
             "title": "Default Lot Method",
             "default": "hifo"
+          },
+          "allow_short_term_gains": {
+            "type": "boolean",
+            "title": "Allow Short Term Gains",
+            "default": true
+          },
+          "short_term_gain_budget": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Term Gain Budget"
+          },
+          "min_trade_amount": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Min Trade Amount",
+            "default": 1000.0
+          },
+          "partial_destination_fraction": {
+            "type": "number",
+            "maximum": 1.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Partial Destination Fraction",
+            "default": 0.5
+          },
+          "cost_bps": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Cost Bps",
+            "default": {
+              "equity": 5.0,
+              "fund": 2.0,
+              "cash": 0.0
+            }
           }
         },
         "type": "object",
@@ -3391,6 +3433,68 @@
               }
             ],
             "title": "Default Lot Method"
+          },
+          "allow_short_term_gains": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Short Term Gains"
+          },
+          "short_term_gain_budget": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Short Term Gain Budget"
+          },
+          "min_trade_amount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min Trade Amount"
+          },
+          "partial_destination_fraction": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Partial Destination Fraction"
+          },
+          "cost_bps": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Bps"
           }
         },
         "type": "object",
@@ -5854,6 +5958,10 @@
             "type": "number",
             "title": "Realised Long Gain"
           },
+          "total_cost": {
+            "type": "number",
+            "title": "Total Cost"
+          },
           "suitability": {
             "$ref": "#/components/schemas/PostTradeSuitability"
           },
@@ -5909,6 +6017,7 @@
           "trade_lines",
           "realised_short_gain",
           "realised_long_gain",
+          "total_cost",
           "suitability",
           "post_trade_drift",
           "tilted_target",
@@ -7341,6 +7450,11 @@
             "type": "number",
             "title": "Realised Long Gain",
             "default": 0.0
+          },
+          "cost": {
+            "type": "number",
+            "title": "Cost",
+            "default": 0.0
           }
         },
         "type": "object",
@@ -7363,7 +7477,8 @@
             "type": "string",
             "enum": [
               "rebalance",
-              "tilt"
+              "tilt",
+              "tax_choice"
             ],
             "title": "Kind"
           },

@@ -1,19 +1,21 @@
 """Band-based rebalancing: Trade Lines that return a Portfolio to its Target Allocation (ADR-0001).
 
 Pure and deterministic. A Portfolio is rebalanced only when some Asset Class is outside its Tolerance Band
-(drift status "breach"). Then every Asset Class moves to target:
+(drift status "breach"). Then every Asset Class moves to target (a "partial" destination stops once the class is within a
+gap of it):
 - overweight classes are sold pro rata to the market value of their holdings;
 - underweight classes are bought pro rata across the class's existing non-restricted funds (never more of a single
-  name), or the class's default fund when there is none.
-A class within 0.5 points of target is left alone. Quantities are whole units rounded down, so a little drift can remain.
-Sells consume Tax Lots by a lot method (`apply`), which also reports the realised gain.
+  name), or the class's default fund when there is none, each fund in the account its tax status suits (`_place`).
+Quantities are whole units rounded down, so a little drift can remain. Which lines are too small to keep is the plan
+engine's call (`app.plan_engine`). Sells consume Tax Lots by a lot method (`apply`), which also reports the realised gain.
 
-Every Trade Line carries its reasons: one leg per cause (a rebalance towards an Asset Class's target, or a Research Tilt
-on a subject with its Insight ids). Netting (`merge`) keeps the legs of every line it nets, so a rebalance sell partly
-offset by a tilt buy shows both.
+Every Trade Line carries its reasons: one leg per cause (a rebalance towards an Asset Class's target, a Research Tilt on
+a subject with its Insight ids, or a tax choice that shortened a sell). Netting (`merge`) keeps the legs of every line it
+nets, so a rebalance sell partly offset by a tilt buy shows both.
 """
 
-from collections.abc import Sequence
+import math
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from typing import Literal
@@ -23,10 +25,9 @@ from app.market_data import Instrument, MarketData
 from app.tax_lots import LotMethod, Realised, average_cost, sell
 
 Side = Literal["buy", "sell"]
-ReasonKind = Literal["rebalance", "tilt"]
+ReasonKind = Literal["rebalance", "tilt", "tax_choice"]
 SubjectKind = Literal["asset_class", "sector"]
 DEFAULT_FUND = {"equity": "SPY", "bond": "AGG", "cash": "SGOV"}
-DE_MINIMIS_PCT = 0.5  # a class within this many points of target is left alone (rounding residue is not a trade)
 _EPS = 1e-9
 
 
@@ -84,23 +85,35 @@ def plan(
     drift: PortfolioDrift,
     tilted_target: dict[str, float] | None = None,
     tilts: Sequence[Tilt] = (),
+    *,
+    tax: Mapping[str, str] | None = None,
+    min_trade: float = 0.0,
+    partial_gap: Mapping[str, float] | None = None,
 ) -> list[TradeLine]:
     """Trade Lines for a Portfolio outside tolerance; empty when it is within its Tolerance Bands. Each class moves to
-    `tilted_target` (`targets` when there is no tilt). Every line carries its legs: the rebalance from actual to
-    `targets`, and one leg per Asset-Class tilt in `tilts` for the move from `targets` to `tilted_target`."""
+    `tilted_target` (`targets` when there is no tilt), or for a class in `partial_gap` stops that fraction of the Portfolio
+    short of it (and does not move at all once it is already within the gap). Every line carries its legs: the rebalance
+    from actual to `targets`, and one leg per Asset-Class tilt in `tilts` for the move from `targets` to `tilted_target`.
+    `tax` is the tax status of every account, for placing buys; `min_trade` (currency) decides when a rebalance leg
+    stands alone beside a tilt's."""
     if not outside_tolerance(drift):
         return []
     aim = tilted_target if tilted_target is not None else targets
+    accounts = dict(tax) if tax is not None else {r["account_id"]: r["tax_status"] for r in rows}
     total = sum(r["market_value"] for r in rows)
     sells: list[TradeLine] = []
-    buys: list[TradeLine] = []
+    wanted: list[tuple[str, float, list[dict], list[tuple[_Leg, float]]]] = []  # (class, amount to buy, members, legs)
     for cls in sorted({r["asset_class"] for r in rows} | set(aim)):
         members = [r for r in rows if r["asset_class"] == cls]
         value = sum(r["market_value"] for r in members)
-        delta = aim.get(cls, 0.0) * total - value
-        if abs(delta) < total * DE_MINIMIS_PCT / 100:
+        full = aim.get(cls, 0.0) * total - value
+        if abs(full) < total * _EPS:
             continue
-        shares = _leg_shares(cls, delta, targets.get(cls, 0.0) * total - value, total, tilts)
+        shares = _leg_shares(cls, full, targets.get(cls, 0.0) * total - value, total, tilts, min_trade)
+        delta = full
+        if cls in (partial_gap or {}):
+            gap = partial_gap[cls] * total  # type: ignore[index]
+            delta = full - math.copysign(gap, full) if abs(full) > gap else 0.0
         if delta < 0:
             for r in members:
                 amount = -delta * r["market_value"] / value
@@ -108,10 +121,17 @@ def plan(
                 if qty > 0:
                     sells.append(TradeLine(r["account_id"], r["symbol"], "sell", qty, _legs("sell", qty, shares)))
         elif delta > 0:
-            buys += [
-                replace(line, reasons=_legs("buy", line.quantity, shares))
-                for line in _buys(cls, delta, members, restricted, rows, market)
-            ]
+            wanted.append((cls, delta, members, shares))
+    # a partial destination can leave the sells short of the buys: buy only what the sells fund
+    proceeds = sum(x.quantity * market.instrument(x.symbol).price for x in sells)
+    needed = sum(amount for _, amount, _, _ in wanted)
+    funded = min(1.0, proceeds / needed) if partial_gap and needed else 1.0
+    buys: list[TradeLine] = []
+    for cls, amount, members, shares in wanted:
+        buys += [
+            replace(line, reasons=_legs("buy", line.quantity, shares))
+            for line in _buys(cls, amount * funded, members, restricted, rows, market, accounts)
+        ]
     key = lambda line: (line.symbol, line.account_id)  # noqa: E731
     return sorted(sells, key=key) + sorted(buys, key=key)
 
@@ -126,7 +146,7 @@ def _reason(leg: _Leg, signed_quantity: int, side: Side = "buy") -> Reason:
 
 
 def _leg_shares(
-    cls: str, delta: float, rebalance: float, total: float, tilts: Sequence[Tilt]
+    cls: str, delta: float, rebalance: float, total: float, tilts: Sequence[Tilt], min_trade: float
 ) -> list[tuple[_Leg, float]]:
     """Each leg's share of the class's move `delta` (negative for a leg against it). The rebalance leg is the move to the
     real target, kept only when it would trade on its own; the rest is the tilts': a tilted class's own tilt, or for a
@@ -138,7 +158,7 @@ def _leg_shares(
     rebalance_leg: _Leg = ("rebalance", "asset_class", cls, ())
     if not raw or abs(weight) < _EPS or abs(tilt) < total * _EPS:
         return [(rebalance_leg, 1.0)]
-    if abs(rebalance) < total * DE_MINIMIS_PCT / 100:  # the rebalance alone would not trade: the tilts carry it all
+    if abs(rebalance) < min_trade:  # the rebalance alone would not trade: the tilts carry it all
         rebalance, tilt = 0.0, delta
     legs: list[tuple[_Leg, float]] = [
         (("tilt", "asset_class", t.subject, t.insight_ids), tilt * pp / weight / delta) for t, pp in raw.items()
@@ -166,25 +186,44 @@ def buy_blocked(cls: str, rows: list[dict], restricted: set[str]) -> str | None:
     return None
 
 
+PREFERRED_STATUS = {"bond": "tax_advantaged", "cash": "tax_advantaged", "equity": "taxable"}  # asset location
+
+
+def preferred_account(cls: str, symbol: str, rows: list[dict], accounts: Mapping[str, str]) -> str:
+    """The account a buy of `symbol` (an `cls` Instrument) goes to: one of the tax status asset location prefers (bonds
+    and cash in tax-advantaged accounts, equity in taxable), else any account. Within that, the account already holding
+    the most of it, then the lowest id."""
+    held = {r["account_id"]: r["market_value"] for r in rows if r["symbol"] == symbol}
+    pool = [a for a in sorted(accounts) if accounts[a] == PREFERRED_STATUS.get(cls)] or sorted(accounts)
+    return max(pool, key=lambda a: (held.get(a, 0.0), -pool.index(a)))
+
+
 def _buys(
-    cls: str, amount: float, members: list[dict], restricted: set[str], rows: list[dict], market: MarketData
+    cls: str,
+    amount: float,
+    members: list[dict],
+    restricted: set[str],
+    rows: list[dict],
+    market: MarketData,
+    accounts: Mapping[str, str],
 ) -> list[TradeLine]:
     funds = [r for r in members if r["kind"] != "equity" and r["symbol"] not in restricted]
     if funds:
-        value = sum(r["market_value"] for r in funds)
-        recipients = [(r["account_id"], r["symbol"], r["price"], r["market_value"] / value) for r in funds]
+        by_symbol: dict[str, list[float]] = {}
+        for r in funds:
+            by_symbol.setdefault(r["symbol"], [r["price"], 0.0])[1] += r["market_value"]
+        value = sum(v for _, v in by_symbol.values())
+        recipients = [(symbol, price, v / value) for symbol, (price, v) in sorted(by_symbol.items())]
     else:
         symbol = DEFAULT_FUND[cls]
-        if symbol in restricted or not rows:
+        if symbol in restricted or not accounts:
             return []
-        accounts = {r["account_id"]: r["tax_status"] for r in rows}
-        account = next((a for a in sorted(accounts) if accounts[a] == "tax_advantaged"), sorted(accounts)[0])
-        recipients = [(account, symbol, market.instrument(symbol).price, 1.0)]
+        recipients = [(symbol, market.instrument(symbol).price, 1.0)]
     out = []
-    for account, symbol, price, share in recipients:
+    for symbol, price, share in recipients:
         qty = int(amount * share / price + _EPS)
         if qty > 0:
-            out.append(TradeLine(account, symbol, "buy", qty))
+            out.append(TradeLine(preferred_account(cls, symbol, rows, accounts), symbol, "buy", qty))
     return out
 
 
@@ -326,9 +365,10 @@ def apply(
     tax_status: dict[str, str],
     market: MarketData,
     as_of: date,
-    method: LotMethod,
+    method: LotMethod | Mapping[tuple[str, str], LotMethod],
 ) -> list[dict]:
-    """The Holdings after the Trade Lines, in the shape suitability.evaluate takes: sells consume Tax Lots by `method`,
+    """The Holdings after the Trade Lines, in the shape suitability.evaluate takes: sells consume Tax Lots by `method`
+    (one for all, or per sell by (account, symbol) with the others on HIFO),
     a buy adds a lot at price dated `as_of`, and each Holding's quantity and cost basis follow its lots."""
     return apply_with_gains(lines, rows, tax_status, market, as_of, method)[0]
 
@@ -339,7 +379,7 @@ def apply_with_gains(
     tax_status: dict[str, str],
     market: MarketData,
     as_of: date,
-    method: LotMethod,
+    method: LotMethod | Mapping[tuple[str, str], LotMethod],
 ) -> tuple[list[dict], dict[tuple[str, str], Realised]]:
     """`apply`, and the gain each sell (keyed by account and symbol) realises. A sell in a tax-advantaged account
     realises no taxable gain, so its entry is empty."""
@@ -368,7 +408,8 @@ def apply_with_gains(
         if line.side == "buy":
             r["lots"].append({"acquired": as_of.isoformat(), "quantity": line.quantity, "cost_per_unit": inst.price})
         else:
-            r["lots"], realised = sell(r["lots"], line.quantity, method, inst.price, as_of)
+            chosen = method if isinstance(method, str) else method.get((line.account_id, line.symbol), "hifo")
+            r["lots"], realised = sell(r["lots"], line.quantity, chosen, inst.price, as_of)
             gains[(line.account_id, line.symbol)] = realised if r["tax_status"] == "taxable" else Realised()
         r["quantity"] = sum(x["quantity"] for x in r["lots"])
         r["cost_basis_per_unit"] = average_cost(r["lots"])

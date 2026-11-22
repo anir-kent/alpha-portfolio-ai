@@ -84,3 +84,26 @@ def sell(
         for x in sorted(lots, key=lambda x: x["acquired"])
     ]
     return [x for x in left if x["quantity"] > 0], Realised(short, long, gain)
+
+
+def units_within_short_gain(
+    lots: Sequence[Lot], quantity: int, method: LotMethod, price: float, as_of: date, cap: float
+) -> int:
+    """How many of the `quantity` units a sell can take, in the method's lot order, before the net short-term gain it
+    realises passes `cap`. The sell stops at the first unit that would pass it: it is shortened, not reordered."""
+    taken, remaining_cap = 0, cap
+    for x in _order(lots, method, as_of):
+        n = min(quantity - taken, x["quantity"])
+        if n <= 0:
+            break
+        gain = price - x["cost_per_unit"]
+        if is_long_term(x["acquired"], as_of) or gain <= 0:  # no short-term gain: the lot fits whole
+            taken += n
+            remaining_cap -= 0 if is_long_term(x["acquired"], as_of) else n * gain
+            continue
+        fits = min(n, int(remaining_cap / gain + 1e-9))
+        taken += fits
+        if fits < n:
+            break
+        remaining_cap -= n * gain
+    return taken

@@ -42,7 +42,9 @@ function Reasons({ reasons }: { reasons: Reason[] }) {
           key={`${r.kind}-${r.subject_kind}-${r.subject}-${r.insight_ids.join(".")}`}
           className="flex flex-wrap items-center gap-1"
         >
-          <Pill tone={r.kind === "tilt" ? "info" : "mute"}>{r.kind === "tilt" ? "Research Tilt" : "Rebalance"}</Pill>
+          <Pill tone={r.kind === "tilt" ? "info" : r.kind === "tax_choice" ? "warn" : "mute"}>
+            {r.kind === "tilt" ? "Research Tilt" : r.kind === "tax_choice" ? "Tax choice" : "Rebalance"}
+          </Pill>
           <span>
             {r.subject} <span className="text-ink-3">{r.subject_kind === "sector" ? "sector" : "Asset Class"}</span>:{" "}
             {r.side} {r.quantity}
@@ -90,6 +92,7 @@ function Lines({
           <th className="num">Amount</th>
           <th className="num">% of Portfolio</th>
           <th className="num">Realised gain (short / long)</th>
+          <th className="num">Est. cost</th>
           <th>Why</th>
         </tr>
       </thead>
@@ -125,6 +128,7 @@ function Lines({
             <td className="num">
               {line.side === "sell" ? <Gains short={line.realised_short_gain} long={line.realised_long_gain} /> : "–"}
             </td>
+            <td className="num">{money(line.cost)}</td>
             <td>
               <Reasons reasons={line.reasons} />
             </td>
@@ -681,7 +685,8 @@ export function RecommendationPanel({ p, canDecide }: { p: Detail; canDecide: bo
             <p className="text-ink-2">
               Realised gain on the sells (taxable accounts): short-term{" "}
               <span className="mono">{money(rec.realised_short_gain)}</span> · long-term{" "}
-              <span className="mono">{money(rec.realised_long_gain)}</span>
+              <span className="mono">{money(rec.realised_long_gain)}</span> · estimated cost{" "}
+              <span className="mono">{money(rec.total_cost)}</span>
             </p>
           </div>
           <PostTradeDrift rows={rec.post_trade_drift} tilted={rec.tilted_target !== null} />

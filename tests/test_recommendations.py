@@ -423,3 +423,75 @@ def test_buys_create_a_lot_at_the_run_as_of_date_so_a_modification_reports_no_ga
     cid = PLANTED["cash_drag"]
     r = rec(advisor, cid)
     assert all(x["realised_short_gain"] == 0 for x in lines_by(r, "buy").values())
+
+
+# --- the plan engine's settings: cost, minimum trade amount, short-term-gain policy ----------------------------------
+
+
+def _latest_run_config(app):
+    from app.db import AnalysisRunRow
+
+    with app.state.session_factory() as db:
+        latest = db.scalars(select(AnalysisRunRow).order_by(AnalysisRunRow.id.desc())).first()
+        assert latest is not None
+        return json.loads(latest.config_json)
+
+
+def test_cost_per_trade_line_and_in_total_is_on_the_recommendation(advisor):
+    r = rec(advisor, PLANTED["overweight_energy"])
+    assert r["total_cost"] > 0 and r["total_cost"] == pytest.approx(sum(x["cost"] for x in r["trade_lines"]), abs=0.02)
+    by_kind = {"XOM": 5.0, "SPY": 2.0, "AGG": 2.0, "SGOV": 0.0}  # single equity 5 bps, funds 2, cash 0
+    for symbol, bps in by_kind.items():
+        for x in r["trade_lines"]:
+            if x["symbol"] == symbol:
+                assert x["cost"] == pytest.approx(x["amount"] * bps / 10_000, abs=0.01)
+    assert "estimated cost" in r["summary"]
+
+
+def test_the_new_settings_have_defaults_and_are_recorded_in_each_runs_config(advisor, login, app):
+    owner = login("platform_owner")
+    cfg = owner.get("/api/config").json()
+    assert (cfg["allow_short_term_gains"], cfg["short_term_gain_budget"], cfg["min_trade_amount"]) == (True, None, 1000)
+    assert cfg["partial_destination_fraction"] == 0.5 and cfg["cost_bps"] == {"equity": 5, "fund": 2, "cash": 0}
+    body = {
+        "allow_short_term_gains": False,
+        "short_term_gain_budget": 2500,
+        "min_trade_amount": 500,
+        "partial_destination_fraction": 0.25,
+        "cost_bps": {"fund": 3},
+    }
+    assert owner.patch("/api/config", json=body).status_code == 200
+    run_and_wait(advisor)
+    recorded = _latest_run_config(app)
+    assert recorded["allow_short_term_gains"] is False and recorded["short_term_gain_budget"] == 2500
+    assert recorded["min_trade_amount"] == 500 and recorded["partial_destination_fraction"] == 0.25
+    assert recorded["cost_bps"] == {"equity": 5, "fund": 3, "cash": 0}
+    assert owner.patch("/api/config", json={"short_term_gain_budget": None}).json()["short_term_gain_budget"] is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"min_trade_amount": -1},
+        {"short_term_gain_budget": -5},
+        {"partial_destination_fraction": 0},
+        {"partial_destination_fraction": 1.5},
+        {"cost_bps": {"bond": 1}},
+        {"cost_bps": {"fund": -1}},
+    ],
+)
+def test_invalid_trade_settings_are_rejected(login, body):
+    assert login("platform_owner").patch("/api/config", json=body).status_code == 422
+
+
+def test_with_short_term_gains_not_allowed_the_rule_based_sell_defers_what_would_realise_them(advisor, login, app):
+    cid = PLANTED["cash_drag"]
+    _split_sgov_lots(app, advisor, cid)  # the costliest SGOV lot is short-term
+    body = {"allow_short_term_gains": False, "default_lot_method": "long_term_first"}
+    assert login("platform_owner").patch("/api/config", json=body).status_code == 200
+    run_and_wait(advisor)
+    r = rec(advisor, cid)
+    assert r["realised_short_gain"] == 0
+    sell = lines_by(r, "sell")["SGOV"]
+    assert any(leg["kind"] == "tax_choice" for leg in sell["reasons"])  # the shortened sell says it was deferred
+    assert sum(leg["quantity"] * (1 if leg["side"] == "sell" else -1) for leg in sell["reasons"]) == sell["quantity"]

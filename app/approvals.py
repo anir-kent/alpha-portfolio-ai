@@ -34,19 +34,24 @@ class Plan:
 
 
 def plan(rec: RecommendationRow, cfg: Config) -> Plan:
+    return route(rec.turnover_pct, json.loads(rec.trade_lines_json), rec.suitability_status, cfg)
+
+
+def route(turnover_pct: float, trade_lines: list[dict], suitability_status: str, cfg: Config) -> Plan:
+    """The approval route for a set of priced Trade Lines (each with `pct_of_portfolio`, `side` and `symbol`)."""
     t = cfg.approval_thresholds
     reasons = []
-    if rec.turnover_pct >= t.turnover_pct:
+    if turnover_pct >= t.turnover_pct:
         reasons.append(
-            f"Turnover {rec.turnover_pct:.1f}% of the Portfolio is at or above the {t.turnover_pct:g}% threshold"
+            f"Turnover {turnover_pct:.1f}% of the Portfolio is at or above the {t.turnover_pct:g}% threshold"
         )
-    for line in json.loads(rec.trade_lines_json):
+    for line in trade_lines:
         if line["pct_of_portfolio"] >= t.trade_line_pct:
             reasons.append(
                 f"{line['side']} {line['symbol']} is {line['pct_of_portfolio']:.1f}% of the Portfolio, at or above the "
                 f"{t.trade_line_pct:g}% single Trade Line threshold"
             )
-    return Plan(rec.suitability_status == "breach", bool(reasons), t, reasons)
+    return Plan(suitability_status == "breach", bool(reasons), t, reasons)
 
 
 def next_status(p: Plan, after: str) -> str:

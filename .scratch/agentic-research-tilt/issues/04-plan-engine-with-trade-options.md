@@ -8,11 +8,13 @@ See spec: The plan engine; Settings.
 
 **Blocked by:** 01, 02, 03
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] A single pure evaluation returns all the outputs listed, for any valid set of choices, without writing anything
-- [ ] The rule-based Recommendation is produced through it with the default choices, and existing Recommendations keep their behaviour apart from the new defaults
-- [ ] Partial destination, minimum trade amount, account placement, defer and cost behave as described; skip and defer add tax-choice reasons to Trade Lines
-- [ ] Allow-short-term-gains, short-term-gain budget, minimum trade amount, partial destination and cost bps are Governance settings recorded in each run's config
-- [ ] Cost per Trade Line and in total appear on the Recommendation panel
-- [ ] Seam-2 tests cover the choice combinations: lot methods, deferral against the budget and the switch, partial versus full, minimum trade, account placement, cost, Tilted Target arithmetic
+Note: a deferred sell that is shortened keeps a "tax choice" leg for the units left out. A skipped line leaves no Trade Line to carry one, so skips are reported in the evaluation (`skipped`, with the cause) instead. The agent tickets (05, 06) decide how these show to the Advisor.
+
+- [x] A single pure evaluation returns all the outputs listed, for any valid set of choices, without writing anything
+- [x] The rule-based Recommendation is produced through it with the default choices, and existing Recommendations keep their behaviour apart from the new defaults
+- [x] Partial destination, minimum trade amount, account placement, defer and cost behave as described; skip and defer add tax-choice reasons to Trade Lines
+- [x] Allow-short-term-gains, short-term-gain budget, minimum trade amount, partial destination and cost bps are Governance settings recorded in each run's config
+- [x] Cost per Trade Line and in total appear on the Recommendation panel
+- [x] Seam-2 tests cover the choice combinations: lot methods, deferral against the budget and the switch, partial versus full, minimum trade, account placement, cost, Tilted Target arithmetic

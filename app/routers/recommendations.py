@@ -50,6 +50,7 @@ class TradeLineOut(BaseModel):
     reasons: list[TradeLineReasonOut] = []  # empty only on a version an Advisor modified by hand
     realised_short_gain: float = 0.0  # a sell's gain on short-term Tax Lots, taxable accounts only (net of losses)
     realised_long_gain: float = 0.0
+    cost: float = 0.0  # estimated trading cost: the amount at the configured bps for the Instrument's kind
 
 
 class PostTradeSuitability(BaseModel):
@@ -152,6 +153,7 @@ class RecommendationOut(BaseModel):
     trade_lines: list[TradeLineOut]
     realised_short_gain: float  # the sells' realised gain in total, by holding period
     realised_long_gain: float
+    total_cost: float  # the Trade Lines' estimated cost in total
     suitability: PostTradeSuitability
     post_trade_drift: list[ClassDriftOut]
     tilted_target: dict[str, float] | None  # Asset Class -> percent, when a Research Tilt moved the target
@@ -259,6 +261,7 @@ def to_out(r: RecommendationRow, cfg: Config, db: Session, user: User) -> Recomm
         trade_lines=lines,
         realised_short_gain=round(sum(x.get("realised_short_gain", 0.0) for x in lines), 2),
         realised_long_gain=round(sum(x.get("realised_long_gain", 0.0) for x in lines), 2),
+        total_cost=round(sum(x.get("cost", 0.0) for x in lines), 2),
         suitability=PostTradeSuitability(status=r.suitability_status, rules=json.loads(r.suitability_json)),
         post_trade_drift=json.loads(r.post_trade_drift_json),
         tilted_target=json.loads(r.tilted_target_json) if r.tilted_target_json else None,
