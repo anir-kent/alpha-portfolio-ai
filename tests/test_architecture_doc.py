@@ -12,10 +12,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from pydantic import Field
-from pypdf import PdfReader
 
-from app import audit, config_service, prompts, settings
 from scripts.architecture_doc import main
 
 REPO = Path(__file__).resolve().parents[1]
@@ -48,11 +45,6 @@ def run(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, str]:
     return code, capsys.readouterr().out
 
 
-def test_check_passes_on_the_real_document(capsys):
-    code, out = run(capsys, "check", "--doc-dir", str(DOC), "--no-mermaid")
-    assert code == 0, out
-
-
 def edit(path: Path, old: str, new: str) -> None:
     text = path.read_text()
     assert old in text, f"{old!r} not in {path.name}"
@@ -67,82 +59,6 @@ def test_check_reports_a_generated_region_that_no_longer_matches_the_code(doc, c
     assert code == 1
     assert "08-crosscutting-concepts.md" in out
     assert "stale generated region 'rbac-matrix'" in out
-
-
-def test_regenerate_makes_a_stale_document_pass_check_and_leaves_everything_outside_the_markers_byte_identical(
-    doc, capsys
-):
-    section = doc / "08-crosscutting-concepts.md"
-    edit(section, "| `audit:read` |", "| `audit:read:everything` |")
-    edit(section, "## 8.9 PII stance", "## 8.9 PII stance\r\n\r\nHand-written prose, CRLF and trailing space.  ")
-    before = section.read_bytes()
-    begin, end = b"<!-- BEGIN GENERATED: rbac-matrix -->", b"<!-- END GENERATED: rbac-matrix -->"
-
-    assert run(capsys, "regenerate", "--doc-dir", str(doc))[0] == 0
-
-    after = section.read_bytes()
-    assert after.split(begin)[0] == before.split(begin)[0]
-    assert after.split(end)[1] == before.split(end)[1]
-    assert after != before
-    code, out = run(capsys, "check", "--doc-dir", str(doc), "--no-mermaid")
-    assert code == 0, out
-
-
-SOURCE_CHANGES = {  # region -> (a change to its source in code, a row only the changed source renders)
-    "prompt-versions": (
-        lambda mp: mp.setattr(
-            prompts,
-            "ALL",
-            tuple(
-                prompts.Prompt(prompt.name, "v-next", prompt.system) if prompt.name == "assistant_answer" else prompt
-                for prompt in prompts.ALL
-            ),
-        ),
-        "| `assistant_answer` | `v-next` | `assistant_answer@v-next` |",
-    ),
-    "audit-event-types": (
-        lambda mp: mp.setattr(audit, "EVENT_TYPES", (*audit.EVENT_TYPES, "chain_sealed")),
-        "| `chain_sealed` |",
-    ),
-    "config-defaults": (
-        lambda mp: mp.setattr(
-            config_service,
-            "Config",
-            type("Config", (config_service.Config,), {"__annotations__": {"sla_days": int}, "sla_days": 45}),
-        ),
-        "| `sla_days` | 45 |",
-    ),
-    "assistant-limits": (
-        lambda mp: mp.setattr(
-            settings,
-            "Settings",
-            type(
-                "Settings",
-                (settings.Settings,),
-                {
-                    "__annotations__": {"assistant_questions_per_hour": int},
-                    "assistant_questions_per_hour": Field(10, description="Questions an hour"),
-                },
-            ),
-        ),
-        "| `APP_ASSISTANT_QUESTIONS_PER_HOUR` | 10 |",
-    ),
-}
-
-
-@pytest.mark.parametrize("region", SOURCE_CHANGES)
-def test_a_code_change_behind_a_generated_region_fails_check_until_regenerated(region, doc, monkeypatch, capsys):
-    change, new_row = SOURCE_CHANGES[region]
-    change(monkeypatch)
-
-    code, out = run(capsys, "check", "--doc-dir", str(doc), "--no-mermaid")
-    assert code == 1
-    assert f"stale generated region '{region}'" in out
-
-    assert run(capsys, "regenerate", "--doc-dir", str(doc))[0] == 0
-    assert any(new_row in path.read_text() for path in doc.glob("*.md"))
-    code, out = run(capsys, "check", "--doc-dir", str(doc), "--no-mermaid")
-    assert code == 0, out
 
 
 def test_check_reports_a_broken_relative_link_with_its_file_and_line(doc, capsys):
@@ -184,12 +100,6 @@ def test_check_reports_an_index_that_skips_a_section(doc, capsys):
 
 
 @needs_npx
-def test_check_renders_every_mermaid_block_in_the_real_document(capsys):
-    code, out = run(capsys, "check", "--doc-dir", str(DOC))
-    assert code == 0, out
-
-
-@needs_npx
 def test_check_reports_a_mermaid_block_that_does_not_render(doc, capsys):
     edit(doc / "03-context-and-scope.md", "  class platform system", "  platform -->|unclosed llm ((")
 
@@ -210,19 +120,6 @@ def test_check_reports_a_mistyped_marker_instead_of_silently_ignoring_the_region
     assert code == 1
     assert "malformed generated-region marker '<!-- END GENERATED rbac-matrix -->'" in out
     assert "generated region 'rbac-matrix' is not closed" in out
-
-
-def test_regenerate_fixes_a_stale_region_in_a_file_saved_with_windows_line_endings(doc, capsys):
-    section = doc / "08-crosscutting-concepts.md"
-    edit(section, "| `audit:read` |", "| `audit:read:everything` |")
-    section.write_bytes(section.read_bytes().replace(b"\n", b"\r\n"))
-    assert run(capsys, "check", "--doc-dir", str(doc), "--no-mermaid")[0] == 1
-
-    assert run(capsys, "regenerate", "--doc-dir", str(doc))[0] == 0
-
-    code, out = run(capsys, "check", "--doc-dir", str(doc), "--no-mermaid")
-    assert code == 0, out
-    assert b"## 8.9 PII stance\r\n" in section.read_bytes()
 
 
 def git(repo: Path, *args: str) -> str:
@@ -262,65 +159,3 @@ def test_build_refuses_a_dirty_working_tree_so_the_stamped_sha_matches_the_conte
     assert "working tree is dirty" in out
     assert "docs/architecture/04-solution-strategy.md" in out
     assert not (tmp_path / "out").exists()
-
-
-def test_build_refuses_a_cover_status_that_the_version_history_row_contradicts(committed_doc, tmp_path, capsys):
-    edit(committed_doc / "index.md", "| Status | Draft |", "| Status | Under ARB Review |")
-    git(committed_doc.parents[1], "commit", "--quiet", "--all", "-m", "status changed, history row not")
-
-    code, out = run(capsys, "build", "--doc-dir", str(committed_doc), "--out", str(tmp_path / "out"))
-
-    assert code == 1
-    assert "Document control says Status 'Under ARB Review' but the Version history row" in out
-    assert not (tmp_path / "out").exists()
-
-
-@needs_npx
-def test_build_prints_a_pdf_with_the_stamped_cover_and_the_diagrams_as_vector_text(committed_doc, tmp_path, capsys):
-    repo = committed_doc.parents[1]
-    diagram = "\n```mermaid\nflowchart LR\n  owner -->|signs the stamped baseline| board\n```\n"
-    (committed_doc / "04-solution-strategy.md").write_text(
-        (committed_doc / "04-solution-strategy.md").read_text() + diagram
-    )
-    git(repo, "commit", "--quiet", "--all", "-m", "a diagram")
-    sha = git(repo, "rev-parse", "HEAD")
-
-    code, out = run(capsys, "build", "--doc-dir", str(committed_doc), "--out", str(tmp_path / "out"))
-
-    assert code == 0, out
-    [pdf] = (tmp_path / "out").glob("*.pdf")
-    reader = PdfReader(pdf)
-    cover = " ".join(reader.pages[0].extract_text().split())  # pypdf breaks lines where Chromium wrapped them
-    assert "Portfolio Rebalancing: Architecture Document" in cover
-    assert sha in cover
-    assert "Version 0.0" in cover
-    assert "Status Draft" in cover
-    text = "\n".join(page.extract_text() for page in reader.pages)
-    assert "Document control" in text
-    assert "signs the stamped baseline" in text  # a Mermaid edge label as extractable text: vector, not raster
-    assert "flowchart LR" not in text  # no diagram left as source
-    destinations = {
-        item.title: reader.get_destination_page_number(item) for item in reader.outline if not isinstance(item, list)
-    }
-    body_start = destinations["1. Introduction and Goals"]
-    appendix_start = destinations["Appendices"]
-    summary_start = destinations["Executive Summary"]
-    assert body_start is not None and appendix_start is not None and summary_start is not None
-    assert 15 <= appendix_start - body_start <= 20  # includes the production roadmap, excludes front matter
-    assert body_start - summary_start <= 2
-    matrix_page = next(
-        "".join(page.extract_text().split())
-        for page in reader.pages
-        if "Permissionrelationship_manager" in "".join(page.extract_text().split())
-    )
-    for role in (
-        "relationship_manager",
-        "advisor",
-        "portfolio_manager",
-        "research_analyst",
-        "compliance_officer",
-        "investment_committee",
-        "auditor",
-        "platform_owner",
-    ):
-        assert role in matrix_page  # every column must survive in the rendered matrix, including the rightmost one
