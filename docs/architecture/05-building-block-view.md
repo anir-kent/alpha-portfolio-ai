@@ -47,7 +47,7 @@ flowchart TB
 
 ## 5.2 Level 2: API process components
 
-The deterministic engine computes Drift, Priority, Trade Lines and Suitability. Analysis Runs coordinate scoring and narrative steps; Recommendations and the approvals policy enforce human Decisions. Research owns Report ingestion and approved Insights. Grounding checks structured Claims. The Assistant reuses permission-filtered screen builders for read-only lookups. LLM capture and the audit chain retain evidence; governance derives quality views. Config, market data, health and Auth/RBAC provide shared services. The catalog below names each module and HTTP entry point.
+The deterministic engine computes Drift, Priority and Suitability, and every number in a Trade Line; the Rebalancing Agent makes the choices and the engine validates its Rebalancing Plan. Analysis Runs coordinate scoring and narrative steps; Recommendations and the approvals policy enforce human Decisions. Research owns Report ingestion and approved Insights. Grounding checks structured Claims. The Assistant reuses permission-filtered screen builders for read-only lookups. LLM capture and the audit chain retain evidence; governance derives quality views. Config, market data, health and Auth/RBAC provide shared services. The catalog below names each module and HTTP entry point.
 
 C4 Level 3, Components of the API process. Every component persists through the SQLAlchemy models of the one SQLite database; those edges are left out to keep the picture readable. Every HTTP endpoint passes through Auth / RBAC first; only the dependencies that carry a design decision are drawn.
 
@@ -70,7 +70,8 @@ flowchart TB
     subgraph ai["AI under deterministic control"]
       direction TB
       research["<b>Research and Insights</b><br/>Report ingestion, Report Index and<br/>RAG extraction, Insight Review,<br/>approved-only retrieval"]
-      aisteps["<b>AI-on-Recommendations steps</b><br/>Research Tilt, Recommendation and<br/>priority narratives, AI step summary"]
+      agent["<b>Rebalancing Agent</b><br/>Research Tilt sizes and trade options,<br/>tool loop, engine-validated plan"]
+      aisteps["<b>AI-on-Recommendations steps</b><br/>Recommendation and priority<br/>narratives, AI step summary"]
       grounding["<b>Grounding validator</b><br/>Every Claim cited and checked"]
       assistant["<b>Assistant</b><br/>Bounded read-only agent: lookups,<br/>self-correction, request budget;<br/>Screen Context"]
     end
@@ -96,11 +97,15 @@ flowchart TB
   spa -->|"/api, session cookie"| auth
   auth -->|"access denied"| audit
   runs -->|"scores"| engine
-  runs -->|"proposes tilt, writes narratives"| aisteps
+  runs -->|"runs the agent step"| agent
+  runs -->|"writes narratives"| aisteps
   runs -->|"drafts, supersedes"| recs
   recs -->|"re-evaluates modifications"| engine
   recs -->|"plan, next status"| policy
-  recs -->|"applies the bounded tilt"| aisteps
+  agent -->|"every figure; validates the plan"| engine
+  agent -->|"supersedes the draft with a validated plan"| recs
+  agent -->|"approved Insights only"| research
+  agent -->|"one Trajectory per Portfolio"| capture
   policy -->|"thresholds"| config
   engine -->|"bands, weights, limits"| config
   engine -->|"prices, look-through"| market
@@ -123,12 +128,37 @@ flowchart TB
   classDef component fill:#85bbf0,stroke:#5d82a8,color:#000000
   classDef container fill:#438dd5,stroke:#2e6295,color:#ffffff
   classDef external fill:#999999,stroke:#6b6b6b,color:#ffffff
-  class auth,runs,engine,recs,policy,research,aisteps,grounding,assistant,capture,audit,governance,config,market,health component
+  class auth,runs,engine,recs,policy,research,agent,aisteps,grounding,assistant,capture,audit,governance,config,market,health component
   class spa,files container
   class llm external
 ```
 
 [Detailed component entry points and responsibilities](appendices.md#e9-component-entry-points-and-responsibilities).
+
+**Rebalancing Agent graph.** One Rebalancing Agent runs per Portfolio whose rule-based Recommendation the Analysis Run drafted and that holds a subject with an approved Insight, in the Run Step "Rebalancing agents" (up to `agent_concurrency` at a time). It is a hand-built LangGraph graph with no prebuilt agent helpers (guarded by `tests/test_architecture.py`): an `agent` node makes one model request, a `tools` node runs the reply's calls in order, and the loop ends when `submit_plan` is accepted or rejected twice, when the Request budget (`agent_request_budget`) is spent, or when the model replies without a tool call. The model's arguments are Insight ids, the sizes skip, half and full, trade options and a justification Claim; every figure it reads comes from a tool backed by the plan engine, and `submit_plan` validates the plan by re-running that evaluation. A validated plan supersedes the rule-based Recommendation; every other ending leaves the rule-based Recommendation standing and is recorded as the fallback. The diagram is generated from the compiled graph (`app.rebalancing_agent.REBALANCING_GRAPH`).
+
+<!-- BEGIN GENERATED: rebalancing-agent-graph -->
+
+```mermaid
+flowchart TD
+  start(["start"])
+  end_(["end"])
+  agent["<b>agent</b><br/>one model request: call tools or reply"]
+  tools["<b>tools</b><br/>runs the reply's calls in order:<br/>get_portfolio, get_constraints, get_insights, get_holdings, evaluate_plan, submit_plan"]
+  budget_exhausted["<b>budget_exhausted</b><br/>Request budget spent"]
+  no_plan["<b>no_plan</b><br/>reply with no tool call"]
+  start -.-> agent
+  start -.-> budget_exhausted
+  agent -.-> no_plan
+  agent -.-> tools
+  tools -.-> end_
+  tools -.-> agent
+  tools -.-> budget_exhausted
+  budget_exhausted --> end_
+  no_plan --> end_
+```
+
+<!-- END GENERATED: rebalancing-agent-graph -->
 
 **Copilot graph.** The Copilot is a hand-built LangGraph graph (no prebuilt agent helpers). Each lookup and each Copilot Function is its own node. A model reply's tool calls run in order, each through its node, and the turn ends through `validate`, or through `budget_exhausted` when the Request budget is spent. `run_analysis` and `write_memo` pause the turn at an interrupt until the Advisor approves. The diagram is generated from the compiled graph (`app.assistant_agent.COPILOT`); a tool node's edges to every other tool node, which carry the in-reply ordering, are left out.
 

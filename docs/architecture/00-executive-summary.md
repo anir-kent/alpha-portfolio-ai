@@ -12,7 +12,7 @@ Advisors must reconcile research, Portfolio misalignment and suitability constra
 
 - **Focus advisor attention.** A ranked Queue combines deterministic drift, risk, opportunity and urgency scores with a cited “why this client, why now” narrative.
 - **Make research actionable under control.** Research Analysts review extracted Insights against Report passages; only approved Insights inform downstream scoring, Research Tilts and explanations.
-- **Support defensible Decisions.** The engine owns every number, Trade Line and Suitability verdict. Humans decide through the required approval tiers, and reviewers can inspect lineage, model Exchanges and the tamper-evident audit chain.
+- **Support defensible Decisions.** The Rebalancing Agent makes the choices; the engine computes every number and validates the Rebalancing Plan and every Suitability verdict. Humans decide through the required approval tiers, and reviewers can inspect lineage, model Exchanges and the tamper-evident audit chain.
 
 These are demonstrated capabilities, not measured productivity or investment-return claims. The quality priorities are Auditability, Explainability, Human control / safety, Data protection and Reproducibility; performance and scalability are current-version non-goals ([§1.1–1.2](01-introduction-and-goals.md#12-quality-goals)).
 
@@ -22,7 +22,7 @@ These are demonstrated capabilities, not measured productivity or investment-ret
 
 [Editable Excalidraw source](assets/value-flow.excalidraw). The picture summarises the flow; runtime ordering and failure paths are in [§6](06-runtime-view.md).
 
-**Research to Recommendation.** AI extracts Insights with page citations. A Research Analyst approves or rejects each one. With Portfolio data and the market snapshot, the deterministic engine calculates drift and Priority, bounds any AI-proposed Research Tilt, constructs Trade Lines and evaluates Suitability. AI writes the rationale and memo; Grounding checks citations and figures, flags ungrounded claims and keeps them out of the memo ([§6.1](06-runtime-view.md#61-analysis-run), [§6.3](06-runtime-view.md#63-report-ingestion-to-insight-review)).
+**Research to Recommendation.** AI extracts Insights with page citations. A Research Analyst approves or rejects each one. With Portfolio data and the market snapshot, the deterministic engine calculates drift and Priority and drafts a rule-based Recommendation. For each Portfolio with an approved Insight on something it holds, a Rebalancing Agent then chooses the Research Tilt sizes and the trade options; the engine computes every figure, bounds the tilts and validates the Rebalancing Plan before it replaces the draft, and falls back to the draft when it does not. The engine evaluates Suitability. AI writes the rationale and memo; Grounding checks citations and figures, flags ungrounded claims and keeps them out of the memo ([§6.1](06-runtime-view.md#61-analysis-run), [§6.3](06-runtime-view.md#63-report-ingestion-to-insight-review)).
 
 **Human authority.** Advisor approval is always required. Compliance is required on a Suitability breach; Investment Committee approval is required when turnover or a single Trade Line meets or exceeds its configured threshold. No Recommendation becomes Approved until every required tier accepts it ([§6.2](06-runtime-view.md#62-tiered-decisions)).
 

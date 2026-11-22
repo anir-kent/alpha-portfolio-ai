@@ -6,9 +6,9 @@ See spec: Documentation; Testing Decisions (UI).
 
 **Blocked by:** 06, 07, 08
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] No architecture document states that the engine computes every Trade Line or that the LLM never produces one
-- [ ] The Rebalancing Agent, its Run Step and its graph are described and diagrammed
-- [ ] The architecture test and diagram script pass with the changes
-- [ ] The manual end-to-end checklist has steps for every screen change in this effort
+- [x] No architecture document states that the engine computes every Trade Line or that the LLM never produces one
+- [x] The Rebalancing Agent, its Run Step and its graph are described and diagrammed
+- [x] The architecture test and diagram script pass with the changes
+- [x] The manual end-to-end checklist has steps for every screen change in this effort

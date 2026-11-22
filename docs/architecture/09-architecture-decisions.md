@@ -4,7 +4,7 @@ This section indexes the Architecture Decision Records in `docs/adr/` and does n
 
 | ADR | Decision in one line | Relation |
 | --- | --- | --- |
-| [ADR-0001](../adr/0001-deterministic-engine-owns-numbers.md) | Deterministic code owns every number, Trade Line and suitability verdict; the LLM only interprets, proposes bounded tilts and explains with citations. | Applied in [8.1](08-crosscutting-concepts.md#81-deterministic-engine-ownership) |
+| [ADR-0001](../adr/0001-deterministic-engine-owns-numbers.md) | The Rebalancing Agent makes the choices; the engine computes every number and validates the Rebalancing Plan and every suitability verdict; the LLM also interprets and explains with citations. | Applied in [8.1](08-crosscutting-concepts.md#81-deterministic-engine-ownership) |
 | [ADR-0002](../adr/0002-hash-chained-append-only-audit-log.md) | The audit trail is one append-only, hash-chained table with lineage links. | Applied in [8.2](08-crosscutting-concepts.md#82-audit-recording) |
 | [ADR-0003](../adr/0003-market-data-snapshot-synthetic-clients.md) | Real market data comes from a committed snapshot behind an adapter; Clients are synthetic and seeded. | |
 | [ADR-0004](../adr/0004-llm-exchanges-stored-separately-anchored-in-audit-chain.md) | Every LLM call is stored as an LLM Exchange in its own append-only table, anchored in the audit chain by hash, failing closed. | Amended by ADR-0010 (LLM Trajectory) and ADR-0011 (callback capture, Graph Node) |

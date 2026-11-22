@@ -39,7 +39,7 @@ from typing import NamedTuple
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
 
-from app import assistant_agent, audit, config_service, prompts, rbac, settings
+from app import assistant_agent, audit, config_service, prompts, rbac, rebalancing_agent, settings
 
 DOC_DIR = Path(__file__).resolve().parents[1] / "docs" / "architecture"
 MERMAID_CLI = "@mermaid-js/mermaid-cli@12.2.0"
@@ -257,6 +257,33 @@ def copilot_graph() -> str:
     return "\n".join(lines)
 
 
+def rebalancing_agent_graph() -> str:
+    """The compiled Rebalancing Agent graph as a Mermaid flowchart, drawn edge by edge from the graph itself. The tools
+    the `tools` node runs are listed in its label from the agent's own tool list."""
+    graph = rebalancing_agent.REBALANCING_GRAPH.get_graph()
+    assert set(graph.nodes) == {
+        "__start__",
+        rebalancing_agent.AGENT_NODE,
+        rebalancing_agent.TOOLS_NODE,
+        rebalancing_agent.BUDGET_NODE,
+        rebalancing_agent.NO_PLAN_NODE,
+        "__end__",
+    }, "the Rebalancing Agent graph changed shape: update this diagram's node labels"
+    tool_names = ", ".join(tool.name for tool in rebalancing_agent.TOOLS)
+    ids = {"__start__": "start", "__end__": "end_"}
+    lines = ["```mermaid", "flowchart TD", '  start(["start"])', '  end_(["end"])']
+    lines.append(f'  {rebalancing_agent.AGENT_NODE}["<b>agent</b><br/>one model request: call tools or reply"]')
+    tools_label = f"<b>tools</b><br/>runs the reply's calls in order:<br/>{tool_names}"
+    lines.append(f'  {rebalancing_agent.TOOLS_NODE}["{tools_label}"]')
+    lines.append(f'  {rebalancing_agent.BUDGET_NODE}["<b>budget_exhausted</b><br/>Request budget spent"]')
+    lines.append(f'  {rebalancing_agent.NO_PLAN_NODE}["<b>no_plan</b><br/>reply with no tool call"]')
+    for edge in graph.edges:
+        arrow = "-.->" if edge.conditional else "-->"
+        lines.append(f"  {ids.get(edge.source, edge.source)} {arrow} {ids.get(edge.target, edge.target)}")
+    lines.append("```")
+    return "\n".join(lines)
+
+
 GENERATORS: dict[str, Callable[[], str]] = {
     "rbac-matrix": rbac_matrix,
     "prompt-versions": prompt_versions,
@@ -264,6 +291,7 @@ GENERATORS: dict[str, Callable[[], str]] = {
     "config-defaults": config_defaults,
     "assistant-limits": assistant_limits,
     "copilot-graph": copilot_graph,
+    "rebalancing-agent-graph": rebalancing_agent_graph,
 }
 
 REGION = re.compile(

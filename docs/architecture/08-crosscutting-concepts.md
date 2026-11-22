@@ -4,7 +4,7 @@ The rules every component follows. Each subsection states the rule, where it is 
 
 ## 8.1 Deterministic engine ownership
 
-**Rule.** Deterministic code computes every number, Trade Line and suitability verdict. The LLM never produces one ([ADR-0001](../adr/0001-deterministic-engine-owns-numbers.md)).
+**Rule.** The Rebalancing Agent makes the choices; the engine computes every number and validates the Rebalancing Plan. The model's tool arguments are Insight ids, the sizes skip, half and full, and trade options; it never writes a figure ([ADR-0001](../adr/0001-deterministic-engine-owns-numbers.md)).
 
 [Detailed 8.1 deterministic engine ownership implementation detail](appendices.md#e22-81-deterministic-engine-ownership-implementation-detail).
 

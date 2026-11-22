@@ -159,3 +159,26 @@ def test_build_refuses_a_dirty_working_tree_so_the_stamped_sha_matches_the_conte
     assert "working tree is dirty" in out
     assert "docs/architecture/04-solution-strategy.md" in out
     assert not (tmp_path / "out").exists()
+
+
+# ---- the architecture rule: the agent chooses, the engine computes and validates ----
+
+OLD_RULE = re.compile(
+    r"(computes every Trade Line|never produces one|LLM never produces|owns every number, Trade Line)", re.I
+)
+
+
+def test_no_architecture_section_states_the_old_engine_only_rule():
+    stale = [f.name for f in sorted(DOC.glob("*.md")) if OLD_RULE.search(f.read_text())]
+    assert stale == []
+
+
+def test_the_architecture_doc_states_the_new_rule_and_shows_the_rebalancing_agent_graph():
+    from scripts.architecture_doc import render_region
+
+    crosscutting = (DOC / "08-crosscutting-concepts.md").read_text()
+    assert "The Rebalancing Agent makes the choices; the engine computes every number and validates" in crosscutting
+    building = (DOC / "05-building-block-view.md").read_text()
+    assert render_region("rebalancing-agent-graph") in building  # regenerate with `scripts.architecture_doc regenerate`
+    runtime = (DOC / "06-runtime-view.md").read_text()
+    assert "Rebalancing agents" in runtime

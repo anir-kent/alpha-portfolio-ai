@@ -6,7 +6,7 @@ Some rules hold in all four flows:
 
 - **One appended event, one commit.** Every Audit Event is appended under a process-wide lock and committed on its own ([ADR-0002](../adr/0002-hash-chained-append-only-audit-log.md)). Business rows flushed before that event commit with it.
 - **The LLM Exchange comes first.** Every model call is seen by one capture callback. The callback stores the LLM Exchange, for a reply or an error, before the caller writes the Audit Event that references it by id and hash. If the LLM Exchange cannot be stored, the request fails ([ADR-0004](../adr/0004-llm-exchanges-stored-separately-anchored-in-audit-chain.md)).
-- **One call per pipeline step, a bounded Trajectory per Answer.** Insight extraction, the Research Tilt and both narratives are each a single, schema-bound request with no tools. Only an Assistant Answer may take several model requests: read-only lookups and at most one self-correction, within the request budget. Either way the step's one Audit Event anchors its whole LLM Trajectory, in order ([ADR-0010](../adr/0010-assistant-is-a-bounded-read-only-agent.md), [ADR-0011](../adr/0011-llm-steps-are-langgraph-graphs-on-a-captured-transport.md)).
+- **One call per pipeline step, a bounded Trajectory per Answer.** Insight extraction and both narratives are each a single, schema-bound request with no tools. Only an Assistant Answer and a Rebalancing Agent may take several model requests: an Answer makes read-only lookups and at most one self-correction, within the request budget. Either way the step's one Audit Event anchors its whole LLM Trajectory, in order ([ADR-0010](../adr/0010-assistant-is-a-bounded-read-only-agent.md), [ADR-0011](../adr/0011-llm-steps-are-langgraph-graphs-on-a-captured-transport.md)).
 - **A missing or unreachable provider fails the call.** With no API key, or a provider that cannot be reached, the call raises an `LlmError` like any other LLM failure; nothing is guessed.
 - **Denials are audited.** A role that lacks the endpoint's permission gets `403`, and an `access_denied` Audit Event is written. The diagrams leave this out.
 
@@ -51,13 +51,7 @@ sequenceDiagram
   W->>DB: load config, targets, Restrictions, Clients, approved Insights, open Recommendations
   loop each Portfolio
     W->>W: drift, Suitability Rules, priority score (deterministic engine)
-    opt LLM configured, Portfolio outside its Tolerance Band, approved Insights exist
-      W->>LLM: Research Tilt proposal (session-bound)
-      LLM->>EX: store Exchange under a savepoint (reply or error)
-      LLM-->>W: proposal with Exchange id and hash, or LlmError (no tilt)
-      W->>W: engine bounds the proposed tilt
-    end
-    W->>DB: flush priority and suitability results, and, when the plan has Trade Lines,<br/>Recommendation v1 (pending_advisor) with its tilt record
+    W->>DB: flush priority and suitability results, and, when the rule-based plan has Trade Lines,<br/>Recommendation v1 (pending_advisor)
     W->>R: portfolios_scored(done, total)
   end
 
@@ -73,6 +67,23 @@ sequenceDiagram
   W->>DB: Phase 3: run.completed = true, commit (now the current run)
 
   Note over W,AU: AI steps: each failure only marks its Run Step failed
+  opt LLM configured: Run Step "Rebalancing agents"
+    loop each Portfolio with a rule-based Recommendation and an approved Insight on a subject it holds, up to agent_concurrency at once
+      W->>LLM: Rebalancing Agent: a bounded tool loop (read tools, evaluate_plan what-ifs, submit_plan)
+      LLM->>EX: store each model request as an Exchange (own DB session, commit), one Trajectory
+      LLM-->>W: Insight ids, sizes (skip, half, full), trade options and justification Claims, never a figure
+      W->>W: engine evaluates every plan and validates the submitted Rebalancing Plan
+    end
+    loop each of those Portfolios, in Portfolio order
+      alt the plan validated
+        W->>DB: new Recommendation version superseding the rule-based one, with its tilt record
+        W->>AU: rebalancing_agent_ran, rebalancing_plan_validated, carrying the Trajectory ref
+      else budget spent, no tool call, LlmError or a plan rejected twice
+        W->>DB: the rule-based Recommendation stands, marked as the fallback with its reason
+        W->>AU: rebalancing_agent_ran, carrying the Trajectory ref
+      end
+    end
+  end
   loop each Portfolio with relevant approved Insights
     W->>LLM: priority narrative
     LLM->>EX: store Exchange (own DB session, commit)
@@ -81,7 +92,7 @@ sequenceDiagram
     W->>DB: priority narrative row (complete or failed), commit
     W->>AU: priority_narrative_generated, carrying the Exchange ref
   end
-  loop each of the run's Recommendations with a Research Tilt record
+  loop each of the run's current Recommendations that had approved research in play
     W->>LLM: Recommendation narrative (memo)
     LLM->>EX: store Exchange (own DB session, commit)
     LLM-->>W: reply with Exchange id and hash, or LlmError
@@ -213,7 +224,7 @@ sequenceDiagram
   end
 
   Note over S,G: Downstream, only approved Insights are retrievable
-  Note over S: The next Analysis Run (6.1) uses approved Insights for the<br/>Opportunity component, Research Tilts and narratives
+  Note over S: The next Analysis Run (6.1) uses approved Insights for the<br/>Opportunity component, the Rebalancing Agent's Research Tilts and narratives
   S->>G: a narrative Claim cites Report id, page and quote
   G->>DB: Report and page exist, quote appears on that page?
   G->>AU: grounding_checked (+ claim_ungrounded for a quote not on its page)
