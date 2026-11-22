@@ -6,7 +6,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import ai_steps, approvals, audit, grounding, narrative, recommendations
+from app import ai_steps, approvals, audit, grounding, narrative, recommendations, research_tilt
 from app import lineage as lineage_view
 from app.config_service import Config, get_config
 from app.db import DecisionRow, RecommendationRow, RecommendationTiltRow, User
@@ -72,13 +72,26 @@ class ApprovalOut(BaseModel):
     reasons: list[str]  # why it is high-impact
 
 
+class TiltChoiceOut(BaseModel):
+    """The AI's choice for one Insight, and the size the engine gave it."""
+
+    insight_id: int
+    direction: Literal["positive", "neutral", "negative"]
+    confidence: Literal["low", "medium", "high"]
+    size: Literal["skip", "half", "full"]
+    reason: str  # the AI's short reason; no figure in it is used
+    pp: float  # the engine's size for this Insight alone
+
+
 class TiltEntryOut(BaseModel):
     subject_kind: Literal["sector", "asset_class"]
     subject: str
     exposure_pct: float  # look-through share of the Portfolio, from the engine
-    proposed_pp: float  # what the AI proposed
-    allowed_pp: float  # what the engine allowed after bounds and direction checks
+    sized_pp: float  # the engine's sizing of the AI's choices on this subject, netted, before the bound
+    allowed_pp: float  # what the engine allowed after the bound and the total cap
     clipped: bool
+    neutral: bool = False  # only neutral Insights: a recorded view, never a tilt
+    choices: list["TiltChoiceOut"] = []
     reason: str
     insight_ids: list[int]
     traded: bool = False  # some Trade Line carries this tilt as a reason
@@ -141,6 +154,7 @@ class RecommendationOut(BaseModel):
     realised_long_gain: float
     suitability: PostTradeSuitability
     post_trade_drift: list[ClassDriftOut]
+    tilted_target: dict[str, float] | None  # Asset Class -> percent, when a Research Tilt moved the target
     approval: ApprovalOut
     research: ResearchOut | None  # null when no approved Insight was in play
 
@@ -208,7 +222,7 @@ def research_for(db: Session, rec_id: int, *, exchange_ids: bool = False) -> Res
             model=t.model,
             prompt_version=t.prompt_version,
             error=t.error,
-            entries=json.loads(t.entries_json),
+            entries=research_tilt.stored_entries(t),
         )
         if t
         else None,
@@ -247,6 +261,7 @@ def to_out(r: RecommendationRow, cfg: Config, db: Session, user: User) -> Recomm
         realised_long_gain=round(sum(x.get("realised_long_gain", 0.0) for x in lines), 2),
         suitability=PostTradeSuitability(status=r.suitability_status, rules=json.loads(r.suitability_json)),
         post_trade_drift=json.loads(r.post_trade_drift_json),
+        tilted_target=json.loads(r.tilted_target_json) if r.tilted_target_json else None,
         approval=ApprovalOut(
             required_steps=p.required_steps,
             needs_compliance=p.needs_compliance,

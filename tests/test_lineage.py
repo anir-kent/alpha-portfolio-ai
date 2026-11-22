@@ -17,7 +17,7 @@ from tests.test_recommendations import breaching_lines, decide
 @pytest.fixture
 def processed(ai, login):  # noqa: F811
     ai.approve("equity")
-    tilt_for(ai, equity=5.0)
+    tilt_for(ai, equity="full")
     v1 = ai.run()
     mod = decide(ai.advisor, v1["id"], "modify", "More growth", breaching_lines(ai.advisor, "C003"))
     assert mod.status_code == 200, mod.text
@@ -65,7 +65,7 @@ def test_every_node_shows_actor_and_timestamp_and_ai_nodes_show_model_and_prompt
     nodes = lineage(processed.auditor, processed.v2["id"])
     assert all(n["actor"]["name"] and n["timestamp"] for n in nodes)
     tilt = node(nodes, "research_tilt_proposed")["actor"]
-    assert (tilt["kind"], tilt["model"], tilt["prompt_version"]) == ("system", "stub-model-1", "research_tilt@v1")
+    assert (tilt["kind"], tilt["model"], tilt["prompt_version"]) == ("system", "stub-model-1", "research_tilt@v2")
     extracted = node(nodes, "insight_extracted")["actor"]
     assert extracted["kind"] == "system" and extracted["model"] and extracted["prompt_version"]
     approval = node(nodes, "insight_approved")["actor"]
@@ -104,7 +104,7 @@ def test_human_verified_items_are_marked_and_machine_extracted_ones_are_not(proc
 
 def test_seeded_human_verified_report_and_insight_are_marked_in_lineage(ai, app, login):
     assert seed_research(app.state.session_factory) == 5
-    ai.stub.tilt = lambda p: {"tilts": [{"insight_id": p["insights"][0]["id"], "impact": "tailwind", "tilt_pp": 1.0}]}
+    ai.stub.tilt = lambda p: {"choices": [{"insight_id": p["insights"][0]["id"], "size": "full", "reason": "ok"}]}
     rec = ai.run()
     nodes = lineage(login("auditor"), rec["id"])
     verified = {n["type"] for n in nodes if n["human_verified"]}

@@ -70,7 +70,7 @@ def test_write_memo_pauses_the_turn_with_a_confirm_payload_and_writes_nothing(ap
 
 def test_approve_appends_a_memo_for_the_current_version_and_keeps_the_old_ones(app, login, ai):
     ai.approve("equity")
-    tilt_for(ai, equity=5.0)
+    tilt_for(ai, equity="full")
     rec = ai.run()
     advisor = ai.advisor
     assert memos(app, rec["id"]) == 1  # the run's own memo

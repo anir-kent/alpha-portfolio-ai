@@ -135,8 +135,8 @@ def test_a_governance_lookup_returns_the_model_card(app, login, model):
     reply = answer("The bound")
     reply["claims"] = [
         {
-            "text": f"The tilt bound is {card['model_card']['tilt_bound_pp']} pp.",
-            "citations": [{"kind": "engine", "figure": "model_card.tilt_bound_pp"}],
+            "text": f"The tilt bound is {card['model_card']['tilt_bound_pp']['moderate']} pp.",
+            "citations": [{"kind": "engine", "figure": "model_card.tilt_bound_pp.moderate"}],
         }
     ]
     turn, returns = look_up(app, owner, call("look_up_governance"), screen=HEALTH, reply=reply)

@@ -82,9 +82,11 @@ def evaluate_lines(
     cfg: Config,
     market: MarketData,
     as_of: date,
+    tilted_target: dict[str, float] | None = None,
 ) -> Evaluation:
     """Price the Trade Lines and run the Suitability Rules and drift on the post-trade Portfolio. Sells consume Tax Lots
-    by the configured lot method, the holding period measured from `as_of`; each sell reports its realised gain."""
+    by the configured lot method, the holding period measured from `as_of`; each sell reports its realised gain. With a
+    `tilted_target`, the drift is also measured against it."""
     post, gains = rebalance.apply_with_gains(lines, rows, tax, market, as_of, cfg.default_lot_method)
     total = sum(r["market_value"] for r in rows)
     out: list[dict[str, Any]] = []
@@ -114,7 +116,9 @@ def evaluate_lines(
     for r in post:
         by_class[r["asset_class"]] = by_class.get(r["asset_class"], 0.0) + r["market_value"]
     actual = {k: v / post_total for k, v in by_class.items()} if post_total else {}
-    drift = compute_drift(actual, targets, cfg.tolerance_bands[client.risk_profile])
+    band = cfg.tolerance_bands[client.risk_profile]
+    drift = compute_drift(actual, targets, band)
+    tilted = {d.asset_class: d for d in compute_drift(actual, tilted_target, band).classes} if tilted_target else {}
     suit = suitability.evaluate(
         post,
         suitability.ClientContext(client.risk_profile, client.horizon_years, client.liquidity_needs_pct, restrictions),
@@ -135,6 +139,14 @@ def evaluate_lines(
                 "signed_pp": round(d.signed_pp, 2),
                 "drift_pp": round(d.drift_pp, 2),
                 "status": d.status,
+                **(
+                    {
+                        "tilted_target_pct": round(tilted[d.asset_class].target_pct, 2),
+                        "tilted_signed_pp": round(tilted[d.asset_class].signed_pp, 2),
+                    }
+                    if tilted
+                    else {}
+                ),
             }
             for d in drift.classes
         ],
@@ -168,7 +180,14 @@ def _summary(drift_rows: list[dict], ev: Evaluation, tilt: "research_tilt.Assess
 
 
 def _row(
-    client_id: str, run_id: int, version: int, parent: RecommendationRow | None, by: str, summary: str, ev: Evaluation
+    client_id: str,
+    run_id: int,
+    version: int,
+    parent: RecommendationRow | None,
+    by: str,
+    summary: str,
+    ev: Evaluation,
+    tilted_target: dict[str, float] | None = None,
 ) -> RecommendationRow:
     return RecommendationRow(
         client_id=client_id,
@@ -186,6 +205,9 @@ def _row(
         suitability_status=suitability.overall(ev.suitability),
         suitability_json=json.dumps(suitability.to_dicts(ev.suitability)),
         post_trade_drift_json=json.dumps(ev.post_trade_drift),
+        tilted_target_json=json.dumps({c: round(w * 100, 2) for c, w in tilted_target.items()})
+        if tilted_target
+        else None,
     )
 
 
@@ -224,6 +246,7 @@ def draft(
         if usable is not None
         else targets
     )
+    shown_target = tilted_target if class_tilts else None  # the Tilted Target, when a class tilt moved it
     lines = rebalance.plan(rows, targets, restricted, market, drift, tilted_target, class_tilts)
     if not lines:
         return None
@@ -241,7 +264,7 @@ def draft(
         blocked |= sector_blocked
     if usable is not None:
         usable.record_trades(lines, blocked)
-    ev = evaluate_lines(lines, rows, client, targets, restrictions, tax, cfg, market, as_of)
+    ev = evaluate_lines(lines, rows, client, targets, restrictions, tax, cfg, market, as_of, shown_target)
     pre = [
         {
             "asset_class": d.asset_class,
@@ -252,7 +275,7 @@ def draft(
         }
         for d in drift.classes
     ]
-    row = _row(client.id, run_id, 1, None, ENGINE.name, _summary(pre, ev, tilt), ev)
+    row = _row(client.id, run_id, 1, None, ENGINE.name, _summary(pre, ev, tilt), ev, shown_target)
     db.add(row)
     db.flush()
     row.root_id = row.id
@@ -373,10 +396,13 @@ def decide(
         # priced as the run was: its as-of date and the lot method in its recorded config
         run_method = json.loads(run.config_json).get("default_lot_method", cfg.default_lot_method)
         run_cfg = cfg.model_copy(update={"default_lot_method": run_method})
-        new_ev = evaluate_lines(
-            lines, rows, client, targets, restrictions, tax, run_cfg, market, date.fromisoformat(run.as_of)
+        tilted = (
+            {c: pct / 100 for c, pct in json.loads(rec.tilted_target_json).items()} if rec.tilted_target_json else None
         )
-        new = _row(rec.client_id, rec.run_id, rec.version + 1, rec, actor.name, "", new_ev)
+        new_ev = evaluate_lines(
+            lines, rows, client, targets, restrictions, tax, run_cfg, market, date.fromisoformat(run.as_of), tilted
+        )
+        new = _row(rec.client_id, rec.run_id, rec.version + 1, rec, actor.name, "", new_ev, tilted)
         new.summary = f"Modified by {actor.name} from version {rec.version}: {rationale}"
         resulting = "superseded"
     elif action == "accept":

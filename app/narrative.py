@@ -13,7 +13,7 @@ from pydantic import BaseModel, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit, grounding, recommendations, reports
+from app import audit, grounding, recommendations, reports, research_tilt
 from app.db import RecommendationNarrativeRow, RecommendationRow, RecommendationTiltRow
 from app.llm import LlmClient, LlmError, LlmRequest, exchange_ref
 from app.prompts import RECOMMENDATION_NARRATIVE
@@ -28,7 +28,7 @@ def _request(db: Session, rec: RecommendationRow) -> LlmRequest:
     payload = {
         "portfolio_id": rec.client_id,
         "figures": grounding.engine_figures(db, rec),
-        "tilts": json.loads(tilt.entries_json) if tilt and tilt.status == "ok" else [],
+        "tilts": research_tilt.stored_entries(tilt) if tilt and tilt.status == "ok" else [],
         "insights": [
             {
                 "id": i.id,
@@ -64,10 +64,10 @@ def build_memo(rec: RecommendationRow, tilt: RecommendationTiltRow | None, resul
         f"${rec.total_value:,.0f}; post-trade suitability {rec.suitability_status}.",
     ]
     if tilt and tilt.status == "ok":
-        for e in json.loads(tilt.entries_json):
+        for e in research_tilt.stored_entries(tilt):
             out.append(
-                f"Research Tilt on {e['subject']} (bound {tilt.bound_pp:g} pp): AI proposed {e['proposed_pp']:+.1f} pp, "
-                f"engine allowed {e['allowed_pp']:+.1f} pp"
+                f"Research Tilt on {e['subject']} (bound {tilt.bound_pp:g} pp): the AI's choices sized at "
+                f"{e['sized_pp']:+.1f} pp, engine allowed {e['allowed_pp']:+.1f} pp"
                 + (f"; no trade ({e['no_trade_cause']})." if e["allowed_pp"] and not e.get("traded", True) else ".")
             )
     kept = grounding.memo_claims(results)

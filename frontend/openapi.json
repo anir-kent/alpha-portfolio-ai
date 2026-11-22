@@ -2920,6 +2920,28 @@
               "breach"
             ],
             "title": "Status"
+          },
+          "tilted_target_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tilted Target Pct"
+          },
+          "tilted_signed_pp": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tilted Signed Pp"
           }
         },
         "type": "object",
@@ -3174,10 +3196,35 @@
               "urgency": 0.1
             }
           },
+          "tilt_confidence_pp": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Tilt Confidence Pp",
+            "default": {
+              "low": 0.5,
+              "medium": 1.0,
+              "high": 2.0
+            }
+          },
           "tilt_bound_pp": {
-            "type": "number",
-            "minimum": 0.0,
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
             "title": "Tilt Bound Pp",
+            "default": {
+              "conservative": 1.0,
+              "moderate": 1.5,
+              "growth": 2.0,
+              "aggressive": 2.5
+            }
+          },
+          "tilt_total_cap_multiple": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Tilt Total Cap Multiple",
             "default": 2.0
           },
           "sla_days": {
@@ -3257,17 +3304,45 @@
               }
             ]
           },
+          "tilt_confidence_pp": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tilt Confidence Pp"
+          },
           "tilt_bound_pp": {
             "anyOf": [
               {
-                "type": "number",
-                "minimum": 0.0
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
               },
               {
                 "type": "null"
               }
             ],
             "title": "Tilt Bound Pp"
+          },
+          "tilt_total_cap_multiple": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tilt Total Cap Multiple"
           },
           "sla_days": {
             "anyOf": [
@@ -5103,7 +5178,10 @@
             "title": "Temperature"
           },
           "tilt_bound_pp": {
-            "type": "number",
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
             "title": "Tilt Bound Pp"
           },
           "current_prompt_versions": {
@@ -5786,6 +5864,20 @@
             "type": "array",
             "title": "Post Trade Drift"
           },
+          "tilted_target": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "number"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tilted Target"
+          },
           "approval": {
             "$ref": "#/components/schemas/ApprovalOut"
           },
@@ -5819,6 +5911,7 @@
           "realised_long_gain",
           "suitability",
           "post_trade_drift",
+          "tilted_target",
           "approval",
           "research"
         ],
@@ -6911,6 +7004,60 @@
         "title": "TiltCard",
         "description": "Suggest Research Tilt: the Recommendation's Research Tilt, with the approved Insights and Report passages behind it."
       },
+      "TiltChoiceOut": {
+        "properties": {
+          "insight_id": {
+            "type": "integer",
+            "title": "Insight Id"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "positive",
+              "neutral",
+              "negative"
+            ],
+            "title": "Direction"
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "low",
+              "medium",
+              "high"
+            ],
+            "title": "Confidence"
+          },
+          "size": {
+            "type": "string",
+            "enum": [
+              "skip",
+              "half",
+              "full"
+            ],
+            "title": "Size"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "pp": {
+            "type": "number",
+            "title": "Pp"
+          }
+        },
+        "type": "object",
+        "required": [
+          "insight_id",
+          "direction",
+          "confidence",
+          "size",
+          "reason",
+          "pp"
+        ],
+        "title": "TiltChoiceOut",
+        "description": "The AI's choice for one Insight, and the size the engine gave it."
+      },
       "TiltEntryOut": {
         "properties": {
           "subject_kind": {
@@ -6929,9 +7076,9 @@
             "type": "number",
             "title": "Exposure Pct"
           },
-          "proposed_pp": {
+          "sized_pp": {
             "type": "number",
-            "title": "Proposed Pp"
+            "title": "Sized Pp"
           },
           "allowed_pp": {
             "type": "number",
@@ -6940,6 +7087,19 @@
           "clipped": {
             "type": "boolean",
             "title": "Clipped"
+          },
+          "neutral": {
+            "type": "boolean",
+            "title": "Neutral",
+            "default": false
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/TiltChoiceOut"
+            },
+            "type": "array",
+            "title": "Choices",
+            "default": []
           },
           "reason": {
             "type": "string",
@@ -6974,7 +7134,7 @@
           "subject_kind",
           "subject",
           "exposure_pct",
-          "proposed_pp",
+          "sized_pp",
           "allowed_pp",
           "clipped",
           "reason",

@@ -283,21 +283,18 @@ def _extraction_reply(user_prompt: str) -> dict:
     }
 
 
-_TILT_PP = {"positive": 0.3, "negative": -0.3}
-
-
 def demo_reply(request: ChatRequest) -> dict:
     """The demo's reply object for one pipeline request."""
     task = request.task
     if task == "insight_extraction":
         return _extraction_reply(request.user_prompt)
     if task == "research_tilt":
-        tilts = []
-        for insight in request.payload["insights"]:
-            pp = _TILT_PP.get(insight["direction"], 0.0)
-            impact = "tailwind" if pp > 0 else "headwind" if pp < 0 else "neutral"
-            tilts.append({"insight_id": insight["id"], "impact": impact, "tilt_pp": pp})
-        return {"tilts": tilts}
+        return {
+            "choices": [
+                {"insight_id": i["id"], "size": "half", "reason": "The approved view applies to this Portfolio."}
+                for i in request.payload["insights"]
+            ]
+        }
     if task in ("recommendation_narrative", "priority_narrative"):
         return {"claims": _demo_claims(request.payload)}
     raise ConnectionError(f"the demo has no reply for {task}")

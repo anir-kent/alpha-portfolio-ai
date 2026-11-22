@@ -207,7 +207,7 @@ def test_a_reply_that_is_not_json_is_an_ok_exchange_that_keeps_the_raw_reply_and
 # --- inside an Analysis Run: Exchanges go through the run's own session, before each step's Audit Event -----------
 
 STEP_REPLIES = {  # task -> what the provider answers; replies a step rejects are still `ok` Exchanges
-    "research_tilt": '{"tilts": []}',
+    "research_tilt": '{"choices": []}',
     "recommendation_narrative": '{"claims": []}',
     "priority_narrative": '{"claims": []}',
 }

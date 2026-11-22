@@ -88,7 +88,12 @@ export function ConfigPage() {
             <dt className="text-ink-3">Review SLA</dt>
             <dd className="mono">{c.sla_days} days</dd>
             <dt className="text-ink-3">Research Tilt bound</dt>
-            <dd className="mono">±{c.tilt_bound_pp} pp per sector or Asset Class</dd>
+            <dd className="mono">
+              {Object.entries(c.tilt_bound_pp)
+                .map(([profile, v]) => `${profile} ±${v}`)
+                .join(" · ")}{" "}
+              pp per sector or Asset Class
+            </dd>
             <dt className="text-ink-3">Investment Committee when</dt>
             <dd className="mono">
               {t ? `turnover ≥ ${pct(t.turnover_pct, 0)} or any Trade Line ≥ ${pct(t.trade_line_pct, 0)}` : "n/a"}

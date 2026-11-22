@@ -1,11 +1,13 @@
 """Seam: AI-assisted Recommendations through the HTTP API (ADR-0001). The LLM proposes a Research Tilt from approved
-Insights and look-through exposure; the engine clips it to the configured bound before it moves any Trade Line, and
+Insights and look-through exposure by choosing skip, half or full per Insight; the engine sizes it from the Insight's
+confidence and holds it to the Risk Profile's bound before it moves any Trade Line, and
 writes rationale + memo that the grounding validator holds to citations. The LLM is a fake chat model under the
 pipeline's LLM Graph (Insight extraction answers from the recordings, the other steps are scripted); the engine is
 real.
 
 Planted C003 (conservative, ~$ millions): equity 20% (SPY 10, XLV 5, XLP 5) vs 20% target; cash 40% vs 15%; bonds 40% vs 65%.
-Without a tilt there are no equity Trade Lines. Bound defaults to 2.0 pp (spec), so an equity tilt of +5 must trade ~2%.
+Without a tilt there are no equity Trade Lines. The conservative bound defaults to 1.0 pp (spec): a full tilt on the high-confidence
+technology Insight sizes to 2.0 pp and must trade ~1%; the medium-confidence equity Insight sizes to exactly 1.0 pp.
 """
 
 import json
@@ -74,16 +76,17 @@ def ai(app, login, seeded):  # noqa: F811
     return state
 
 
-def tilt_for(ai, **by_subject):
-    """A stub tilt reply proposing the given pp per subject name (equity=5.0, Information_Technology=...)."""
+def tilt_for(ai, **sizes):
+    """A stub tilt reply choosing a size (skip, half or full) per subject name (equity="full", Information_Technology=...)."""
 
     def reply(payload):
-        out = []
-        for ins in payload["insights"]:
-            key = ins["subject"].replace(" ", "_")
-            if key in by_subject:
-                out.append({"insight_id": ins["id"], "impact": "tailwind", "tilt_pp": by_subject[key]})
-        return {"tilts": out}
+        return {
+            "choices": [
+                {"insight_id": ins["id"], "size": sizes[key], "reason": "fits this Portfolio"}
+                for ins in payload["insights"]
+                if (key := ins["subject"].replace(" ", "_")) in sizes
+            ]
+        }
 
     ai.stub.tilt = reply
 
@@ -114,70 +117,104 @@ def audit_events(app, rec_id, *types):
 # --- the clip: the safety-critical invariant ---------------------------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    "proposed,bound,allowed", [(5.0, 2.0, 2.0), (-5.0, 2.0, -2.0), (1.5, 2.0, 1.5), (-0.5, 2.0, -0.5), (3.0, 0.0, 0.0)]
-)
-def test_clip_never_exceeds_the_bound(proposed, bound, allowed):
-    assert research_tilt.clip_tilt(proposed, bound) == allowed
+@pytest.mark.parametrize("pp,bound,allowed", [(5.0, 2.0, 2.0), (-5.0, 2.0, -2.0), (1.5, 2.0, 1.5), (-0.5, 2.0, -0.5)])
+def test_clip_never_exceeds_the_bound(pp, bound, allowed):
+    assert research_tilt.clip_tilt(pp, bound) == allowed
 
 
-# --- tilt clipping and its record ---------------------------------------------------------------------------------
+# --- sizing, clipping and their record ----------------------------------------------------------------------------
 
 
-def test_over_bound_tilt_is_clipped_before_it_moves_trade_lines(ai):
-    ai.approve("equity")
-    tilt_for(ai, equity=5.0)
+def test_a_full_tilt_is_sized_by_confidence_and_clipped_to_the_risk_profile_bound(ai):
+    ai.approve("Information Technology")  # high confidence: 2.0 pp at full; C003 is conservative: bound 1.0 pp
+    tilt_for(ai, Information_Technology="full")
     rec = ai.run()
-    e = entry(rec, "equity")
-    assert (e["proposed_pp"], e["allowed_pp"], e["clipped"]) == (5.0, 2.0, True)
-    assert rec["research"]["tilt"]["bound_pp"] == 2.0
-    assert 1.5 <= equity_buy_pct(rec) <= 2.0  # the engine traded the allowed 2 pp, not the proposed 5
+    e = entry(rec, "Information Technology")
+    assert (e["sized_pp"], e["allowed_pp"], e["clipped"]) == (2.0, 1.0, True)
+    assert rec["research"]["tilt"]["bound_pp"] == 1.0
+    assert "clipped" in e["reason"]
+    assert e["choices"] == [
+        {
+            "insight_id": ai.ids["Information Technology"],
+            "direction": "positive",
+            "confidence": "high",
+            "size": "full",
+            "reason": "fits this Portfolio",
+            "pp": 2.0,
+        }
+    ]
+    xlk = next(line for line in rec["trade_lines"] if line["symbol"] == "XLK" and line["side"] == "buy")
+    assert xlk["pct_of_portfolio"] == pytest.approx(1.0, abs=0.2)  # the engine traded the allowed 1 pp, not the sized 2
+
+
+def test_the_tilted_target_is_stored_and_the_panel_data_shows_drift_against_both_targets(ai):
+    ai.approve("equity")  # medium: 1.0 pp at full, inside the conservative bound
+    tilt_for(ai, equity="full")
+    rec = ai.run()
+    assert rec["tilted_target"] == pytest.approx({"equity": 21.0, "bond": 64.19, "cash": 14.81}, abs=0.01)
+    by_class = {d["asset_class"]: d for d in rec["post_trade_drift"]}
+    assert by_class["equity"]["target_pct"] == 20.0 and by_class["equity"]["tilted_target_pct"] == 21.0
+    assert by_class["equity"]["tilted_signed_pp"] == pytest.approx(by_class["equity"]["signed_pp"] - 1.0, abs=0.02)
+
+
+def test_without_a_class_tilt_there_is_no_tilted_target(ai):
+    ai.approve("Information Technology")
+    tilt_for(ai, Information_Technology="half")
+    rec = ai.run()
+    assert rec["tilted_target"] is None and rec["post_trade_drift"][0]["tilted_target_pct"] is None
 
 
 def test_without_a_tilt_the_rule_based_recommendation_has_no_equity_trades(ai):
     ai.approve("equity")
-    ai.stub.tilt = lambda payload: {"tilts": []}
+    ai.stub.tilt = lambda payload: {"choices": []}
     rec = ai.run()
     assert equity_buy_pct(rec) == 0 and rec["research"]["tilt"]["entries"] == []
 
 
-def test_proposed_and_allowed_tilt_are_in_the_audit_chain(app, ai):
+def test_a_figure_the_model_adds_is_ignored(ai):
     ai.approve("equity")
-    tilt_for(ai, equity=5.0)
+    ai.stub.tilt = lambda p: {
+        "choices": [{"insight_id": i["id"], "size": "skip", "reason": "no", "tilt_pp": 5.0} for i in p["insights"]]
+    }
+    e = entry(ai.run(), "equity")
+    assert (e["sized_pp"], e["allowed_pp"]) == (0.0, 0.0)
+
+
+def test_choice_and_allowed_tilt_are_in_the_audit_chain(app, ai):
+    ai.approve("equity")
+    tilt_for(ai, equity="full")
     rec = ai.run()
     proposed, applied = audit_events(app, rec["id"], "research_tilt_proposed", "research_tilt_applied")
     assert (proposed.actor_kind, proposed.model, proposed.prompt_version) == (
         "system",
         "stub-model-1",
-        "research_tilt@v1",
+        "research_tilt@v2",
     )
     assert json.loads(proposed.payload_json)["tilts"] == [
-        {"insight_id": ai.ids["equity"], "subject": "equity", "proposed_pp": 5.0}
+        {"insight_id": ai.ids["equity"], "subject": "equity", "size": "full", "reason": "fits this Portfolio"}
     ]
     payload = json.loads(applied.payload_json)
     assert (
-        payload["bound_pp"] == 2.0
-        and payload["tilts"][0]["proposed_pp"] == 5.0
-        and payload["tilts"][0]["allowed_pp"] == 2.0
+        payload["bound_pp"] == 1.0
+        and payload["tilts"][0]["sized_pp"] == 1.0
+        and payload["tilts"][0]["allowed_pp"] == 1.0
     )
     assert json.loads(applied.parent_ids_json) == [proposed.id]
     drafted = audit_events(app, rec["id"], "recommendation_drafted")[0]
     assert applied.id in json.loads(drafted.parent_ids_json)
 
 
-def test_the_bound_is_configurable(login, ai):
-    assert login("platform_owner").patch("/api/config", json={"tilt_bound_pp": 1.0}).status_code == 200
+def test_the_bound_and_the_confidence_table_are_configurable(login, ai):
+    owner = login("platform_owner")
+    body = {"tilt_bound_pp": {"conservative": 0.4}, "tilt_confidence_pp": {"medium": 0.8}}
+    assert owner.patch("/api/config", json=body).status_code == 200
+    cfg = owner.get("/api/config").json()
+    assert cfg["tilt_bound_pp"] == {"conservative": 0.4, "moderate": 1.5, "growth": 2.0, "aggressive": 2.5}
+    assert cfg["tilt_confidence_pp"] == {"low": 0.5, "medium": 0.8, "high": 2.0}
     ai.approve("equity")
-    tilt_for(ai, equity=5.0)
+    tilt_for(ai, equity="full")
     e = entry(ai.run(), "equity")
-    assert (e["proposed_pp"], e["allowed_pp"]) == (5.0, 1.0)
-
-
-def test_a_proposal_against_the_insight_direction_is_not_allowed(ai):
-    ai.approve("equity")  # the Report is positive on equity
-    tilt_for(ai, equity=-1.0)
-    e = entry(ai.run(), "equity")
-    assert (e["proposed_pp"], e["allowed_pp"]) == (-1.0, 0.0) and "direction" in e["reason"]
+    assert (e["sized_pp"], e["allowed_pp"]) == (0.8, 0.4)
 
 
 # --- sector tilt: look-through exposure and the sector sleeve --------------------------------------------------------
@@ -185,30 +222,30 @@ def test_a_proposal_against_the_insight_direction_is_not_allowed(ai):
 
 def test_sector_tilt_within_bound_switches_spy_into_the_sector_etf(ai):
     ai.approve("Information Technology")
-    tilt_for(ai, Information_Technology=1.5)
+    tilt_for(ai, Information_Technology="half")  # high: 2.0 pp at full, 1.0 at half
     rec = ai.run()
     e = entry(rec, "Information Technology")
-    assert (e["proposed_pp"], e["allowed_pp"], e["clipped"], e["subject_kind"]) == (1.5, 1.5, False, "sector")
+    assert (e["sized_pp"], e["allowed_pp"], e["clipped"], e["subject_kind"]) == (1.0, 1.0, False, "sector")
     assert e["exposure_pct"] == pytest.approx(0.10 * 0.31 * 100, abs=0.5)  # C003 holds 10% SPY; SPY is ~31% technology
     buys = {line["symbol"]: line for line in rec["trade_lines"] if line["side"] == "buy"}
     sells = {line["symbol"]: line for line in rec["trade_lines"] if line["side"] == "sell"}
-    assert buys["XLK"]["pct_of_portfolio"] == pytest.approx(1.5, abs=0.2)
-    assert sells["SPY"]["pct_of_portfolio"] == pytest.approx(1.5, abs=0.2)
+    assert buys["XLK"]["pct_of_portfolio"] == pytest.approx(1.0, abs=0.2)
+    assert sells["SPY"]["pct_of_portfolio"] == pytest.approx(1.0, abs=0.2)
     assert not ({line["symbol"] for line in rec["trade_lines"] if line["side"] == "buy"} & {"SPY"})
 
 
 def test_pending_and_rejected_insights_cannot_influence_a_tilt(app, ai):
     ai.approve("Information Technology")  # Utilities (pending) and equity (pending) are not approved
-    tilt_for(ai, Information_Technology=1.0)
+    tilt_for(ai, Information_Technology="full")
     sent = []
 
     def reply(p):
         sent.append(p)
         return {
-            "tilts": [
-                {"insight_id": ai.ids["Utilities"], "impact": "headwind", "tilt_pp": -2.0},
-                {"insight_id": ai.ids["equity"], "impact": "tailwind", "tilt_pp": 2.0},
-                {"insight_id": ai.ids["Information Technology"], "impact": "tailwind", "tilt_pp": 1.0},
+            "choices": [
+                {"insight_id": ai.ids["Utilities"], "size": "full", "reason": "x"},
+                {"insight_id": ai.ids["equity"], "size": "full", "reason": "x"},
+                {"insight_id": ai.ids["Information Technology"], "size": "half", "reason": "x"},
             ]
         }
 
@@ -218,7 +255,7 @@ def test_pending_and_rejected_insights_cannot_influence_a_tilt(app, ai):
         ai.ids["Information Technology"]
     }  # the LLM is only shown approved
     assert [e["subject"] for e in rec["research"]["tilt"]["entries"]] == ["Information Technology"]
-    assert equity_buy_pct(rec) < 1.2  # the equity proposal was dropped, only the 1 pp technology switch remains
+    assert equity_buy_pct(rec) < 1.2  # the equity choice was dropped, only the 1 pp technology switch remains
     dropped = json.loads(audit_events(app, rec["id"], "research_tilt_applied")[0].payload_json)["dropped"]
     assert {d["insight_id"] for d in dropped} == {ai.ids["Utilities"], ai.ids["equity"]}
 
@@ -275,7 +312,7 @@ def narrative_reply(payload):
 @pytest.fixture
 def written(ai):
     ai.approve("equity")
-    tilt_for(ai, equity=5.0)
+    tilt_for(ai, equity="full")
     ai.stub.narrative = narrative_reply
     return ai.run()
 
@@ -297,7 +334,7 @@ def test_rationale_shows_every_claim_with_flags_and_the_memo_keeps_only_grounded
 def test_memo_numbers_come_from_the_engine(written):
     memo = written["research"]["narrative"]["memo"]
     assert f"{written['turnover_pct']:.1f}%" in memo
-    assert "AI proposed +5.0 pp" in memo and "engine allowed +2.0 pp" in memo
+    assert "sized at +1.0 pp" in memo and "engine allowed +1.0 pp" in memo
 
 
 def test_memo_generation_and_flags_are_audited_with_model_and_prompt_version(app, written):
@@ -315,7 +352,7 @@ def test_memo_generation_and_flags_are_audited_with_model_and_prompt_version(app
 
 def test_tilt_figures_are_citable_engine_figures(ai):
     ai.approve("equity")
-    tilt_for(ai, equity=5.0)
+    tilt_for(ai, equity="full")
     seen = []
 
     def reply(p):
@@ -325,13 +362,13 @@ def test_tilt_figures_are_citable_engine_figures(ai):
     ai.stub.narrative = reply
     ai.run()
     figures = seen[0]["figures"]
-    assert figures["tilt.equity.proposed_pp"] == 5.0 and figures["tilt.equity.allowed_pp"] == 2.0
+    assert figures["tilt.equity.sized_pp"] == 1.0 and figures["tilt.equity.allowed_pp"] == 1.0
     assert "turnover_pct" in figures and seen[0]["tilts"][0]["subject"] == "equity"
 
 
 def test_narrative_failure_keeps_the_recommendation_and_is_audited(app, ai):
     ai.approve("equity")
-    tilt_for(ai, equity=2.0)
+    tilt_for(ai, equity="full")
     ai.stub.narrative = None
     rec = ai.run()
     assert rec["trade_lines"] and rec["research"]["narrative"]["status"] == "failed"
@@ -351,9 +388,3 @@ def test_no_target_moves_more_than_the_bound_even_when_tilts_stack():
         out = research_tilt.tilted_targets(targets, tilts, 2.0)
         assert sum(out.values()) == pytest.approx(1.0)
         assert all(abs(out[c] - targets[c]) <= 0.02 + 1e-9 for c in targets), (tilts, out)
-
-
-def test_a_direction_conflict_is_not_reported_as_a_bound_clip(ai):
-    ai.approve("equity")
-    tilt_for(ai, equity=-1.0)
-    assert entry(ai.run(), "equity")["clipped"] is False

@@ -1,17 +1,23 @@
-"""Research Tilt: the LLM proposes, the engine disposes (ADR-0001).
+"""Research Tilt: the LLM chooses, the engine sizes and disposes (ADR-0001).
 
-For a Portfolio being rebalanced, the LLM is shown the engine's look-through exposure and the *approved* Insights only,
-and proposes a tilt in percentage points per Insight. The engine then, deterministically:
-- drops proposals for any Insight it did not offer (only approved Insights can influence a tilt);
-- ignores the part of a proposal whose sign contradicts the Insight's direction;
-- sums per subject (a sector or Asset Class) and clips the sum to +/- `tilt_bound_pp`.
-Both the proposed and the allowed tilt are stored and audited. An Asset-Class tilt shifts that class's target weight
-(`tilted_targets`); a sector tilt is a switch inside equity (`rebalance.sector_sleeve`). The LLM never produces another
-number and never a compliance outcome; if it fails, the Recommendation is the plain rule-based one.
+For a Portfolio being rebalanced, the LLM is shown the engine's look-through exposure and the *approved* Insights on
+subjects the Portfolio holds, and chooses per Insight skip, half or full with a short reason. It never writes a number: any
+figure in its reply is ignored. The engine then, deterministically (`size_tilts`):
+- drops choices for any Insight it did not offer (only approved Insights on held subjects can influence a tilt);
+- sizes each choice from the Insight's confidence (the confidence table, at full; half of it at half), signed by the
+  Insight's direction; a neutral Insight never tilts and is recorded as a neutral view;
+- nets the choices per subject (a sector or Asset Class), clips each subject to the Risk Profile's bound, and scales all
+  subjects down together when the sum of |tilt| passes the total cap (a multiple of the bound).
+The choices and the allowed tilt are stored and audited. An Asset-Class tilt shifts that class's target weight
+(`tilted_targets`, the Tilted Target); a sector tilt is a switch inside equity (`rebalance.sector_sleeve`). The LLM never
+produces another number and never a compliance outcome; if it fails, the Recommendation is the plain rule-based one.
 """
 
 import json
+import math
+from collections.abc import Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import select
@@ -29,14 +35,20 @@ ENGINE = audit.Actor.system("tilt-engine")
 _DIRECTION_SIGN = {"positive": 1, "negative": -1, "neutral": 0}
 
 
-class ProposedTilt(BaseModel):
+Size = Literal["skip", "half", "full"]
+_SIZE_FACTOR: dict[str, float] = {"skip": 0.0, "half": 0.5, "full": 1.0}
+
+
+class Choice(BaseModel):
+    """The model's choice for one Insight. Any other field it sends (a figure of its own) is ignored."""
+
     insight_id: int
-    impact: str = Field(pattern="^(tailwind|headwind|neutral)$")
-    tilt_pp: float = Field(allow_inf_nan=False)
+    size: Size
+    reason: str = Field(default="", max_length=500)
 
 
 class TiltProposal(BaseModel):
-    tilts: list[ProposedTilt]
+    choices: list[Choice]
 
 
 @dataclass
@@ -44,11 +56,13 @@ class TiltEntry:
     subject_kind: str
     subject: str
     exposure_pct: float
-    proposed_pp: float
+    sized_pp: float  # the engine's sizing of the model's choices, netted per subject, before any bound
     allowed_pp: float
     reason: str
     insight_ids: list[int]
-    clipped: bool  # the bound reduced it (a direction conflict is not a clip)
+    clipped: bool  # a bound or the total cap reduced it
+    neutral: bool = False  # only neutral Insights: a recorded view, never a tilt
+    choices: list[dict] = field(default_factory=list)  # per Insight: id, direction, confidence, size, reason, pp
     traded: bool = False  # set by the rebalancing engine: some Trade Line carries this tilt as a reason
     no_trade_cause: str | None = None  # why an untraded tilt moved no Trade Line
 
@@ -60,7 +74,8 @@ class Assessment:
     insights: list[InsightRow]
     entries: list[TiltEntry] = field(default_factory=list)
     dropped: list[dict] = field(default_factory=list)
-    proposed: list[dict] = field(default_factory=list)  # what the LLM said, per Insight, as received
+    proposed: list[dict] = field(default_factory=list)  # what the LLM chose, per Insight, as received
+    cap_pp: float = 0.0  # the total cap on the sum of |tilt| in force
     model: str | None = None
     prompt_version: str = RESEARCH_TILT.label
     error: str | None = None
@@ -89,8 +104,8 @@ class Assessment:
                 e.no_trade_cause = blocked.get(e.subject, "no whole unit left to trade after rounding and netting")
 
 
-def clip_tilt(proposed_pp: float, bound_pp: float) -> float:
-    return max(-bound_pp, min(bound_pp, proposed_pp))
+def clip_tilt(pp: float, bound_pp: float) -> float:
+    return max(-bound_pp, min(bound_pp, pp))
 
 
 def exposures(rows: list[dict], market: MarketData) -> dict[str, dict[str, float]]:
@@ -133,66 +148,102 @@ def _request(client: ClientRow, exposure: dict, insights: list[InsightRow]) -> L
     )
 
 
-def evaluate(
-    proposal: TiltProposal, insights: list[InsightRow], exposure: dict, bound_pp: float
+def offered(insights: Sequence[InsightRow], exposure: dict) -> list[InsightRow]:
+    """The approved Insights the model is shown: those on a subject the Portfolio holds."""
+    return [i for i in insights if exposure[i.subject_kind].get(i.subject, 0.0) > 0]
+
+
+def size_tilts(
+    proposal: TiltProposal,
+    insights: Sequence[InsightRow],
+    exposure: dict,
+    *,
+    bound_pp: float,
+    confidence_pp: dict[str, float],
+    cap_multiple: float,
 ) -> tuple[list[TiltEntry], list[dict]]:
-    """The deterministic half: which proposals count, summed per subject and clipped to the bound."""
+    """The deterministic half: the size of each choice from its Insight's confidence and direction, netted per subject,
+    clipped to the bound and held to the total cap. Returns the entries and the choices dropped."""
     by_id = {i.id: i for i in insights}
-    groups: dict[tuple[str, str], dict] = {}
+    groups: dict[tuple[str, str], list[dict]] = {}
     dropped: list[dict] = []
     seen: set[int] = set()
-    for t in proposal.tilts:
-        insight = by_id.get(t.insight_id)
+    for c in proposal.choices:
+        insight = by_id.get(c.insight_id)
         if insight is None:
-            dropped.append({"insight_id": t.insight_id, "reason": "not an approved Insight offered to the model"})
+            dropped.append({"insight_id": c.insight_id, "reason": "not an approved Insight offered to the model"})
             continue
-        if t.insight_id in seen:
-            dropped.append({"insight_id": t.insight_id, "reason": "duplicate proposal for the Insight"})
+        if c.insight_id in seen:
+            dropped.append({"insight_id": c.insight_id, "reason": "duplicate choice for the Insight"})
             continue
-        seen.add(t.insight_id)
-        g = groups.setdefault(
-            (insight.subject_kind, insight.subject), {"proposed": 0.0, "usable": 0.0, "ids": [], "conflict": False}
+        seen.add(c.insight_id)
+        pp = round(_DIRECTION_SIGN[insight.direction] * confidence_pp[insight.confidence] * _SIZE_FACTOR[c.size], 2)
+        groups.setdefault((insight.subject_kind, insight.subject), []).append(
+            {
+                "insight_id": insight.id,
+                "direction": insight.direction,
+                "confidence": insight.confidence,
+                "size": c.size,
+                "reason": c.reason,
+                "pp": pp,
+            }
         )
-        g["proposed"] += t.tilt_pp
-        g["ids"].append(insight.id)
-        sign = _DIRECTION_SIGN[insight.direction]
-        if t.tilt_pp == 0 or (sign != 0 and (t.tilt_pp > 0) == (sign > 0)):
-            g["usable"] += t.tilt_pp
-        else:
-            g["conflict"] = True
     entries = []
-    for (kind, subject), g in sorted(groups.items()):
-        allowed = round(clip_tilt(g["usable"], bound_pp), 2)
-        was_clipped = allowed != round(g["usable"], 2)
+    for (kind, subject), choices in sorted(groups.items()):
+        sized = round(sum(c["pp"] for c in choices), 2)
+        allowed = round(clip_tilt(sized, bound_pp), 2)
         notes = []
-        if g["conflict"]:
-            notes.append("part of the proposal contradicts the Insight direction and was not applied")
-        if was_clipped:
+        neutral = all(c["direction"] == "neutral" for c in choices)
+        if neutral:
+            notes.append("neutral view recorded, no tilt")
+        elif any(c["direction"] == "neutral" for c in choices):
+            notes.append("a neutral Insight was recorded as a view, not a tilt")
+        signs = {c["pp"] > 0 for c in choices if c["pp"]}
+        if len(signs) > 1:
+            notes.append("conflicting Insights netted")
+        if allowed != sized:
             notes.append(f"clipped to the {bound_pp:g} pp bound")
         entries.append(
             TiltEntry(
                 subject_kind=kind,
                 subject=subject,
                 exposure_pct=exposure[kind].get(subject, 0.0),
-                proposed_pp=round(g["proposed"], 2),
+                sized_pp=sized,
                 allowed_pp=allowed,
                 reason="; ".join(notes) or "within the bound",
-                insight_ids=g["ids"],
-                clipped=was_clipped,
+                insight_ids=[c["insight_id"] for c in choices],
+                clipped=allowed != sized,
+                neutral=neutral,
+                choices=choices,
             )
         )
+    cap = round(cap_multiple * bound_pp, 2)
+    total = sum(abs(e.allowed_pp) for e in entries)
+    if total > cap + 1e-9:
+        scale = cap / total
+        for e in entries:
+            e.allowed_pp = math.copysign(math.floor(abs(e.allowed_pp) * scale * 100 + 1e-9) / 100, e.allowed_pp)
+            if e.allowed_pp != e.sized_pp:
+                e.clipped = True
+            if e.allowed_pp:
+                note = f"scaled down to hold the total of all tilts to the {cap:g} pp cap"
+                e.reason = note if e.reason == "within the bound" else f"{e.reason}; {note}"
     return entries, dropped
 
 
 def assess(
     db: Session, llm: LlmClient, *, client: ClientRow, rows: list[dict], market: MarketData, cfg: Config
 ) -> Assessment | None:
-    """Ask the LLM for a tilt and bound it. None when there is nothing approved to tilt on (no LLM call is made)."""
-    insights = reports.approved_insights(db)
+    """Ask the LLM to choose and size the tilts from the engine. None when there is nothing approved on a held subject to
+    tilt on (no LLM call is made)."""
+    exposure = exposures(rows, market)
+    insights = offered(reports.approved_insights(db), exposure)
     if not insights:
         return None
-    exposure = exposures(rows, market)
-    result = Assessment(status="failed", bound_pp=cfg.tilt_bound_pp, insights=insights)
+    bound = cfg.tilt_bound_pp[client.risk_profile]
+    result = Assessment(
+        status="failed", bound_pp=bound, insights=insights, cap_pp=round(cfg.tilt_total_cap_multiple * bound, 2)
+    )
     response = None
     try:
         response = llm.complete(_request(client, exposure, insights))
@@ -203,8 +254,15 @@ def assess(
         return result
     result.exchange = exchange_ref(response)
     result.status, result.model, result.prompt_version = "ok", response.model, response.prompt_version
-    result.proposed = [{"insight_id": t.insight_id, "proposed_pp": t.tilt_pp} for t in proposal.tilts]
-    result.entries, result.dropped = evaluate(proposal, insights, exposure, cfg.tilt_bound_pp)
+    result.proposed = [{"insight_id": c.insight_id, "size": c.size, "reason": c.reason} for c in proposal.choices]
+    result.entries, result.dropped = size_tilts(
+        proposal,
+        insights,
+        exposure,
+        bound_pp=bound,
+        confidence_pp=cfg.tilt_confidence_pp,
+        cap_multiple=cfg.tilt_total_cap_multiple,
+    )
     return result
 
 
@@ -228,14 +286,21 @@ def tilted_targets(targets: dict[str, float], class_tilts_pp: dict[str, float], 
     return shifted(bound_pp / moved) if moved > bound_pp + 1e-9 else out
 
 
+def stored_entries(row: RecommendationTiltRow) -> list[dict]:
+    """The row's entries; those stored before sizing existed carried the AI's number as `proposed_pp`."""
+    return [{**e, "sized_pp": e.get("sized_pp", e.get("proposed_pp", 0.0))} for e in json.loads(row.entries_json)]
+
+
 def entry_dicts(a: Assessment) -> list[dict]:
     return [
         {
             "subject_kind": e.subject_kind,
             "subject": e.subject,
             "exposure_pct": e.exposure_pct,
-            "proposed_pp": e.proposed_pp,
+            "sized_pp": e.sized_pp,
             "allowed_pp": e.allowed_pp,
+            "neutral": e.neutral,
+            "choices": e.choices,
             "clipped": e.clipped,
             "reason": e.reason,
             "insight_ids": e.insight_ids,

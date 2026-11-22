@@ -159,15 +159,45 @@ function PostTradeRules({ rec }: { rec: Rec }) {
   );
 }
 
-/** Proposed (hollow) vs allowed (solid) tilt on a track; the shaded span is the engine's ± bound. */
-function TiltTrack({ proposed, allowed, bound }: { proposed: number; allowed: number; bound: number }) {
-  const scale = Math.max(bound, Math.abs(proposed), Math.abs(allowed)) * 1.15;
+/** Post-trade drift against the Target Allocation and, when a Research Tilt moved it, against the Tilted Target. */
+function PostTradeDrift({ rows, tilted }: { rows: components["schemas"]["ClassDriftOut"][]; tilted: boolean }) {
+  return (
+    <table className="grid-table text-ink" aria-label="Post-trade drift">
+      <thead>
+        <tr>
+          <th>Asset class</th>
+          <th className="num">Actual</th>
+          <th className="num">Target</th>
+          <th className="num">Drift vs target</th>
+          {tilted && <th className="num">Tilted Target</th>}
+          {tilted && <th className="num">Drift vs Tilted Target</th>}
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((d) => (
+          <tr key={d.asset_class}>
+            <td>{d.asset_class}</td>
+            <td className="num">{d.actual_pct.toFixed(1)}%</td>
+            <td className="num">{d.target_pct.toFixed(1)}%</td>
+            <td className="num">{pp(d.signed_pp)}</td>
+            {tilted && <td className="num">{d.tilted_target_pct?.toFixed(1)}%</td>}
+            {tilted && <td className="num">{d.tilted_signed_pp == null ? "" : pp(d.tilted_signed_pp)}</td>}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** Sized (hollow) vs allowed (solid) tilt on a track; the shaded span is the engine's ± bound. */
+function TiltTrack({ sized, allowed, bound }: { sized: number; allowed: number; bound: number }) {
+  const scale = Math.max(bound, Math.abs(sized), Math.abs(allowed)) * 1.15;
   const at = (v: number) => `${50 + (v / scale) * 50}%`;
   return (
     <div
       className="relative h-4 w-44"
       role="img"
-      aria-label={`Proposed ${pp(proposed)}, allowed ${pp(allowed)}, bound ±${bound} pp`}
+      aria-label={`Sized ${pp(sized)}, allowed ${pp(allowed)}, bound ±${bound} pp`}
     >
       <div className="absolute inset-y-1 left-0 right-0 rounded-full bg-sunken" />
       <div
@@ -178,8 +208,8 @@ function TiltTrack({ proposed, allowed, bound }: { proposed: number; allowed: nu
       <div className="absolute inset-y-0 w-px bg-ink-3" style={{ left: "50%" }} />
       <div
         className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 border-2 border-ink bg-surface"
-        style={{ left: at(proposed) }}
-        title={`AI proposed ${pp(proposed)}`}
+        style={{ left: at(sized) }}
+        title={`Sized from the AI's choices ${pp(sized)}`}
       />
       <div
         className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-ai"
@@ -252,7 +282,7 @@ function ResearchSection({ research }: { research: Research }) {
             The AI Research Tilt was unavailable, so this is the plain rule-based Recommendation.
           </p>
         ) : tilt.entries.length === 0 ? (
-          <p className="text-ink-2">The AI proposed no Research Tilt from the approved Insights.</p>
+          <p className="text-ink-2">The AI chose no Research Tilt from the approved Insights.</p>
         ) : (
           <div>
             <table className="grid-table text-ink" aria-label="Research Tilt">
@@ -260,8 +290,8 @@ function ResearchSection({ research }: { research: Research }) {
                 <tr>
                   <th>Subject</th>
                   <th className="num">Exposure</th>
-                  <th>Proposed ◇ vs allowed ● (±{tilt.bound_pp} pp)</th>
-                  <th className="num">AI proposed</th>
+                  <th>Sized ◇ vs allowed ● (±{tilt.bound_pp} pp)</th>
+                  <th className="num">Sized</th>
                   <th className="num">Engine allowed</th>
                   <th>Why</th>
                 </tr>
@@ -275,9 +305,9 @@ function ResearchSection({ research }: { research: Research }) {
                     </td>
                     <td className="num">{e.exposure_pct.toFixed(1)}%</td>
                     <td>
-                      <TiltTrack proposed={e.proposed_pp} allowed={e.allowed_pp} bound={tilt.bound_pp} />
+                      <TiltTrack sized={e.sized_pp} allowed={e.allowed_pp} bound={tilt.bound_pp} />
                     </td>
-                    <td className="num">{pp(e.proposed_pp)}</td>
+                    <td className="num">{pp(e.sized_pp)}</td>
                     <td className="num">
                       <span className="inline-flex items-center gap-1">
                         {e.clipped && <Pill tone="warn">clipped</Pill>}
@@ -290,7 +320,13 @@ function ResearchSection({ research }: { research: Research }) {
                       </span>
                     </td>
                     <td className="text-ink-2">
-                      AI proposed {pp(e.proposed_pp)}, engine allowed {pp(e.allowed_pp)}: {e.reason}
+                      {e.choices.map((c) => (
+                        <span key={c.insight_id} className="block">
+                          AI chose <strong>{c.size}</strong> on {c.direction} {c.confidence}-confidence Insight{" "}
+                          {c.insight_id} ({pp(c.pp)}){c.reason && `: ${c.reason}`}
+                        </span>
+                      ))}
+                      Sized {pp(e.sized_pp)}, engine allowed {pp(e.allowed_pp)}: {e.reason}
                       {e.allowed_pp !== 0 && !e.traded && e.no_trade_cause && `; no trade: ${e.no_trade_cause}`}
                     </td>
                   </tr>
@@ -648,6 +684,7 @@ export function RecommendationPanel({ p, canDecide }: { p: Detail; canDecide: bo
               <span className="mono">{money(rec.realised_long_gain)}</span>
             </p>
           </div>
+          <PostTradeDrift rows={rec.post_trade_drift} tilted={rec.tilted_target !== null} />
           {(rec.status === "pending_advisor" ||
             rec.status === "pending_compliance" ||
             rec.status === "pending_committee") && (

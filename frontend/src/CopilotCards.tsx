@@ -45,6 +45,7 @@ function CardShell({
 }
 
 function DriftTable({ rows, heading }: { rows: ClassDrift[]; heading: string }) {
+  const tilted = rows.some((r) => r.tilted_target_pct != null);
   return (
     <table className="w-full text-left">
       <thead>
@@ -53,6 +54,8 @@ function DriftTable({ rows, heading }: { rows: ClassDrift[]; heading: string }) 
           <th>Actual %</th>
           <th>Target %</th>
           <th>Drift pp</th>
+          {tilted && <th>Tilted Target %</th>}
+          {tilted && <th>Drift vs Tilted pp</th>}
         </tr>
       </thead>
       <tbody>
@@ -64,6 +67,8 @@ function DriftTable({ rows, heading }: { rows: ClassDrift[]; heading: string }) 
             <td>
               <Pill tone={DRIFT_TONE[r.status]}>{r.signed_pp.toFixed(2)}</Pill>
             </td>
+            {tilted && <td className="mono">{r.tilted_target_pct?.toFixed(2)}</td>}
+            {tilted && <td className="mono">{r.tilted_signed_pp?.toFixed(2)}</td>}
           </tr>
         ))}
       </tbody>
@@ -174,8 +179,8 @@ export function TiltCardView({ card }: { card: TiltCard }) {
         {tilt.entries.map((e) => (
           <li key={`${e.subject_kind}:${e.subject}`}>
             <span className="font-semibold">{e.subject}</span> <span className="text-ink-3">({e.subject_kind})</span>:
-            proposed <span className="mono">{e.proposed_pp}</span> pp, allowed{" "}
-            <span className="mono">{e.allowed_pp}</span> pp {e.clipped && <Pill tone="warn">clipped</Pill>}
+            sized <span className="mono">{e.sized_pp}</span> pp, allowed <span className="mono">{e.allowed_pp}</span> pp{" "}
+            {e.clipped && <Pill tone="warn">clipped</Pill>}
             <p className="text-ink-3">{e.reason}</p>
           </li>
         ))}

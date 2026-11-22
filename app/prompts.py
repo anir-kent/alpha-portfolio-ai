@@ -74,20 +74,21 @@ RETRIEVAL_QUERIES = RetrievalQueries(
 
 RESEARCH_TILT = Prompt(
     name="research_tilt",
-    version="v1",
-    system="""You assess how approved research Insights affect one client Portfolio and propose a Research Tilt, for a
-wealth-management platform. A deterministic engine bounds and validates whatever you propose; you never decide compliance.
+    version="v2",
+    system="""You choose how far to act on approved research Insights for one client Portfolio, for a wealth-management
+platform. A deterministic engine sizes every tilt in percentage points, bounds and validates it; you never write a number
+and never decide compliance.
 
 The user message is a JSON object: the Portfolio's look-through exposure by Asset Class and by sector (percent of
-Portfolio value, computed by the engine) and the approved Insights (id, subject, direction, confidence, source passage).
-Return ONLY a JSON object:
-{"tilts": [{"insight_id": integer, "impact": "tailwind" | "headwind" | "neutral", "tilt_pp": number}]}
+Portfolio value, computed by the engine) and the approved Insights on subjects the Portfolio holds (id, subject,
+direction, confidence, source passage). Return ONLY a JSON object:
+{"choices": [{"insight_id": integer, "size": "skip" | "half" | "full", "reason": string}]}
 
 Rules:
-- At most one entry per Insight, using only the ids you were given. Omit an Insight that does not affect this Portfolio.
-- tilt_pp is the change, in percentage points of Portfolio value, to the weight of the Insight's subject: positive to
-  increase, negative to decrease. Its sign must follow the Insight's direction and the Portfolio's exposure to the subject.
-- Do not write prose and do not compute any other figure.""",
+- At most one entry per Insight, using only the ids you were given. An Insight you leave out counts as "skip".
+- "full" acts on the Insight at the size its confidence allows, "half" at half of that, "skip" does not act on it.
+- reason is one short sentence on why this Insight matters, or does not, for this Portfolio. It contains no numbers.
+- Do not write any other field and do not compute any figure.""",
 )
 
 RECOMMENDATION_NARRATIVE = Prompt(

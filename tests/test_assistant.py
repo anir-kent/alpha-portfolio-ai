@@ -713,7 +713,7 @@ def rec(app, ai):  # noqa: F811
     """C003's Recommendation with an approved equity Insight behind its Research Tilt and a written rationale, then a
     scripted model answering every Assistant Question."""
     ai.approve("equity")
-    tilt_for(ai, equity=5.0)
+    tilt_for(ai, equity="full")
     ai.stub.narrative = narrative_reply
     recommendation = ai.run()
     ai.fake = serve(app, AnsweringModel(answer()))
@@ -740,7 +740,7 @@ def test_the_recommendation_prompt_holds_its_full_rationale(app, login, rec):
     for rule in r["suitability"]["rules"]:
         assert f'"rule_id":"{rule["rule_id"]}"' in prompt
     tilt = entry(r, "equity")
-    assert f'"allowed_pp":{tilt["allowed_pp"]}' in prompt and f'"proposed_pp":{tilt["proposed_pp"]}' in prompt
+    assert f'"allowed_pp":{tilt["allowed_pp"]}' in prompt and f'"sized_pp":{tilt["sized_pp"]}' in prompt
     grounded = [c for c in r["research"]["narrative"]["claims"] if c["grounded"]]
     flagged = [c for c in r["research"]["narrative"]["claims"] if not c["grounded"]]
     assert grounded and all(json.dumps(c["text"], ensure_ascii=False) in prompt for c in grounded)
@@ -1026,7 +1026,10 @@ def test_the_governance_prompt_holds_the_model_card(login, model, role):
     turn = ask(c, "Which model is this?", screen("governance")).json()
     assert turn["outcome"] == "answered" and turn["context_label"] == "Governance"
     prompt = model.requests[0].user_prompt
-    assert f'"model":"{card["model"]}"' in prompt and f'"tilt_bound_pp":{card["tilt_bound_pp"]}' in prompt
+    assert (
+        f'"model":"{card["model"]}"' in prompt
+        and f'"tilt_bound_pp":{json.dumps(card["tilt_bound_pp"], sort_keys=True, separators=(",", ":"))}' in prompt
+    )
     for version in card["current_prompt_versions"]:
         assert f'"{version}"' in prompt
     for control in card["controls"]:

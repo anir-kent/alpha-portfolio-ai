@@ -8,12 +8,12 @@ See spec: The plan engine (Tilt sizing, Levels); Settings.
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The tilt step's reply is skip / half / full with a reason per Insight; any number it returns is ignored
-- [ ] Only approved Insights on held subjects are offered; a tilt on an unheld subject cannot occur
-- [ ] Sizing follows the confidence table, nets per subject, clips to the per-Risk-Profile bound and to the total cap, with clipping noted
-- [ ] A neutral Insight is recorded as a neutral view, not a direction conflict
-- [ ] The Recommendation stores the Tilted Target; the panel shows drift against both targets
-- [ ] The confidence table, per-Risk-Profile bound and total cap are editable on the Governance page and recorded in each run's config
-- [ ] Seam-1 tests cover sizing, netting of conflicting Insights, both clips, neutral and unheld cases
+- [x] The tilt step's reply is skip / half / full with a reason per Insight; any number it returns is ignored
+- [x] Only approved Insights on held subjects are offered; a tilt on an unheld subject cannot occur
+- [x] Sizing follows the confidence table, nets per subject, clips to the per-Risk-Profile bound and to the total cap, with clipping noted
+- [x] A neutral Insight is recorded as a neutral view, not a direction conflict
+- [x] The Recommendation stores the Tilted Target; the panel shows drift against both targets
+- [x] The confidence table, per-Risk-Profile bound and total cap are editable on the Governance page and recorded in each run's config
+- [x] Seam-1 tests cover sizing, netting of conflicting Insights, both clips, neutral and unheld cases

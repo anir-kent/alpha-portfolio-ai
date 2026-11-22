@@ -21,7 +21,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app import audit
+from app import audit, research_tilt
 from app.db import (
     GroundingResultRow,
     PriorityResultRow,
@@ -121,10 +121,12 @@ def engine_figures(db: Session, rec: RecommendationRow) -> dict[str, float]:
         f.setdefault(f"{base}.price", line["price"])
     f.update(drift_figures("post_trade_drift", json.loads(rec.post_trade_drift_json)))
     tilt = db.get(RecommendationTiltRow, rec.id)
-    if tilt is not None and tilt.status == "ok":  # what the AI proposed and the engine allowed are engine-owned figures
+    if (
+        tilt is not None and tilt.status == "ok"
+    ):  # what the AI's choices sized to and the engine allowed are engine-owned figures
         f["tilt.bound_pp"] = tilt.bound_pp
-        for e in json.loads(tilt.entries_json):
-            for key in ("exposure_pct", "proposed_pp", "allowed_pp"):
+        for e in research_tilt.stored_entries(tilt):
+            for key in ("exposure_pct", "sized_pp", "allowed_pp"):
                 f[f"tilt.{e['subject']}.{key}"] = e[key]
     prio = db.get(PriorityResultRow, (rec.run_id, rec.client_id))
     if prio is not None:

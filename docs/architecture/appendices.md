@@ -44,7 +44,7 @@ The inventory below is checked against [the prompt registry](../../app/prompts.p
 | Task | Prompt version | Permitted model contribution |
 | --- | --- | --- |
 | Report Insight extraction | `insight_extraction@v1` | Propose subject, direction, confidence and verbatim page evidence; starts pending review |
-| Research Tilt | `research_tilt@v1` | Propose pp per supplied approved Insight; code validates and bounds it |
+| Research Tilt | `research_tilt@v2` | Choose skip, half or full per supplied approved Insight on a held subject; code sizes it from the Insight's confidence, nets, bounds and caps it |
 | Recommendation memo | `recommendation_narrative@v1` | Explain the engine's Recommendation through cited Claims |
 | Queue narrative | `priority_narrative@v1` | Explain priority through cited Claims; cannot re-score or rank Clients |
 | Copilot Answer and platform brief | `assistant_answer@v7` | Explain platform/screen/lookup data and Copilot Function results; choose and chain Copilot Functions (Advisors only) and Suggested Questions and Functions; bounded requests, one possible self-correction |
@@ -320,7 +320,9 @@ The body retains the architectural decisions and review gates. These source-link
 | `tolerance_bands.growth` | warn 4, breach 6 |
 | `tolerance_bands.aggressive` | warn 5, breach 8 |
 | `priority_weights` | drift 0.4, risk 0.3, opportunity 0.2, urgency 0.1 |
-| `tilt_bound_pp` | 2 |
+| `tilt_confidence_pp` | low 0.5, medium 1, high 2 |
+| `tilt_bound_pp` | conservative 1, moderate 1.5, growth 2, aggressive 2.5 |
+| `tilt_total_cap_multiple` | 2 |
 | `sla_days` | 30 |
 | `approval_thresholds` | turnover_pct 15, trade_line_pct 10 |
 | `suitability.max_equity_pct` | conservative 30, moderate 55, growth 80, aggressive 95 |

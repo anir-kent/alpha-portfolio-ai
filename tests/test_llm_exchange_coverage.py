@@ -36,7 +36,7 @@ def step_events(app, *types):
 def captured(app, ai):  # noqa: F811
     """The stub chat model, behind the same capture the app serves."""
     ai.approve("Information Technology", "equity")
-    tilt_for(ai, equity=5.0)
+    tilt_for(ai, equity="full")
     ai.stub.narrative = lambda payload: {"claims": []}
     ai.stub.priority_narrative = narrative_reply
     return ai

@@ -14,7 +14,7 @@ from tests.test_queue import seeded  # noqa: F401  (fixture)
 @pytest.fixture
 def captured(app, ai):  # noqa: F811
     ai.approve("Information Technology", "equity")
-    tilt_for(ai, equity=5.0)
+    tilt_for(ai, equity="full")
     ai.stub.narrative = lambda payload: {"claims": []}
     return ai
 

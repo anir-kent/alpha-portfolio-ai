@@ -7,6 +7,7 @@ from app.db import ConfigRow
 from app.tax_lots import LotMethod
 
 PROFILES = ("conservative", "moderate", "growth", "aggressive")
+CONFIDENCES = ("low", "medium", "high")
 
 
 class Band(BaseModel):
@@ -81,11 +82,29 @@ class Config(BaseModel):
         "aggressive": Band(warn=5, breach=8),
     }
     priority_weights: PriorityWeights = PriorityWeights(drift=0.4, risk=0.3, opportunity=0.2, urgency=0.1)
-    tilt_bound_pp: float = Field(default=2.0, ge=0)
+    tilt_confidence_pp: dict[str, float] = {
+        "low": 0.5,
+        "medium": 1.0,
+        "high": 2.0,
+    }  # a full tilt, by Insight confidence
+    tilt_bound_pp: dict[str, float] = {"conservative": 1.0, "moderate": 1.5, "growth": 2.0, "aggressive": 2.5}
+    tilt_total_cap_multiple: float = Field(
+        default=2.0, gt=0
+    )  # the sum of |tilt| over subjects is at most this x the bound
     sla_days: int = Field(default=30, gt=0)
     approval_thresholds: ApprovalThresholds = ApprovalThresholds(turnover_pct=15.0, trade_line_pct=10.0)
     suitability: SuitabilityLimits = SuitabilityLimits()
     default_lot_method: LotMethod = "hifo"  # which Tax Lots a sell consumes
+
+    @model_validator(mode="after")
+    def _tilt_tables_complete(self):
+        if set(self.tilt_confidence_pp) != set(CONFIDENCES):
+            raise ValueError(f"tilt_confidence_pp must have exactly {sorted(CONFIDENCES)}")
+        if set(self.tilt_bound_pp) != set(PROFILES):
+            raise ValueError(f"tilt_bound_pp must have exactly the Risk Profiles {sorted(PROFILES)}")
+        if any(v < 0 for v in [*self.tilt_confidence_pp.values(), *self.tilt_bound_pp.values()]):
+            raise ValueError("tilt sizes and bounds cannot be negative")
+        return self
 
 
 class ConfigUpdate(BaseModel):
@@ -93,11 +112,21 @@ class ConfigUpdate(BaseModel):
 
     tolerance_bands: dict[str, Band] | None = None
     priority_weights: PriorityWeights | None = None
-    tilt_bound_pp: float | None = Field(default=None, ge=0)
+    tilt_confidence_pp: dict[str, float] | None = None
+    tilt_bound_pp: dict[str, float] | None = None
+    tilt_total_cap_multiple: float | None = Field(default=None, gt=0)
     sla_days: int | None = Field(default=None, gt=0)
     approval_thresholds: ApprovalThresholds | None = None
     suitability: SuitabilityUpdate | None = None
     default_lot_method: LotMethod | None = None
+
+    @model_validator(mode="after")
+    def _tilt_tables_known(self):
+        for name, keys in (("tilt_confidence_pp", CONFIDENCES), ("tilt_bound_pp", PROFILES)):
+            table = getattr(self, name)
+            if table is not None and (set(table) - set(keys) or any(v < 0 for v in table.values())):
+                raise ValueError(f"{name} takes non-negative values for {sorted(keys)} only")
+        return self
 
 
 def get_config(db: Session) -> Config:
@@ -111,6 +140,8 @@ def update_config(db: Session, update: ConfigUpdate) -> Config:
     for key, value in changes.items():
         if key == "tolerance_bands":  # merge per risk profile
             value = {**{k: b.model_dump() for k, b in current.tolerance_bands.items()}, **value}
+        if key in ("tilt_confidence_pp", "tilt_bound_pp"):  # merge per confidence / Risk Profile
+            value = {**getattr(current, key), **value}
         if key == "suitability":  # merge per field, and per profile within the maps
             merged = current.suitability.model_dump()
             for field, v in value.items():

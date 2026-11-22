@@ -35,6 +35,8 @@ class ClassDriftOut(BaseModel):
     signed_pp: float
     drift_pp: float
     status: Literal["ok", "warn", "breach"]
+    tilted_target_pct: float | None = None  # a Recommendation's post-trade drift, also against its Tilted Target
+    tilted_signed_pp: float | None = None
 
 
 class FindingOut(BaseModel):

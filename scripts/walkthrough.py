@@ -218,8 +218,8 @@ class Walkthrough:
         )
         tilt, narrative = r["research"]["tilt"], r["research"]["narrative"]
         self.check(
-            "the AI Research Tilt was proposed and bounded by the engine",
-            tilt["status"] == "ok" and tilt["bound_pp"] == 2.0,
+            "the AI Research Tilt was chosen by the AI and sized and bounded by the engine",
+            tilt["status"] == "ok" and tilt["bound_pp"] > 0,
             f"{tilt['status']}, {len(tilt['entries'])} entries, bound ±{tilt['bound_pp']} pp",
         )
         self.check(

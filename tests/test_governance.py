@@ -80,8 +80,8 @@ def test_prompt_log_is_empty_when_no_llm_call_was_made(login, app):
 def test_model_card_reports_configured_model_and_current_prompt_versions(login, settings):
     card = governance(login)["model_card"]
     assert card["model"] == settings.llm_model and "llm_mode" not in card
-    assert card["tilt_bound_pp"] == 2.0
-    assert {"insight_extraction@v2", "research_tilt@v1", "recommendation_narrative@v1", "priority_narrative@v1"} <= set(
+    assert card["tilt_bound_pp"]["moderate"] == 1.5
+    assert {"insight_extraction@v2", "research_tilt@v2", "recommendation_narrative@v1", "priority_narrative@v1"} <= set(
         card["current_prompt_versions"]
     )
 

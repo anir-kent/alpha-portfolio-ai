@@ -40,7 +40,7 @@ def test_a_rebalance_only_line_names_the_asset_class_it_moves_towards_target(log
 
 def test_a_tilt_only_line_names_the_subject_and_its_approved_insights(ai):  # noqa: F811
     ai.approve("equity")
-    tilt_for(ai, equity=2.0)
+    tilt_for(ai, equity="full")
     rec = ai.run()
     equity_buys = [line for line in rec["trade_lines"] if ASSET_CLASS[line["symbol"]] == "equity"]
     assert equity_buys, "equity is at target, so only the tilt buys it"
@@ -53,7 +53,7 @@ def test_a_tilt_only_line_names_the_subject_and_its_approved_insights(ai):  # no
 
 def test_a_netted_line_keeps_the_rebalance_leg_and_the_tilt_leg_it_nets(ai):  # noqa: F811
     ai.approve("equity")
-    tilt_for(ai, equity=2.0)
+    tilt_for(ai, equity="full")
     rec = ai.run()
     for line in (line for line in rec["trade_lines"] if ASSET_CLASS[line["symbol"]] == "bond"):
         (rebalance,) = legs(line, "rebalance")
@@ -65,7 +65,7 @@ def test_a_netted_line_keeps_the_rebalance_leg_and_the_tilt_leg_it_nets(ai):  # 
 
 def test_a_sector_switch_netted_against_an_asset_class_buy_keeps_both_tilt_legs(ai):  # noqa: F811
     ai.approve("equity", "Information Technology")
-    tilt_for(ai, equity=2.0, Information_Technology=1.5)
+    tilt_for(ai, equity="full", Information_Technology="half")
     rec = ai.run()
     spy = next(line for line in rec["trade_lines"] if line["symbol"] == "SPY")
     sides = {r["subject"]: r["side"] for r in spy["reasons"]}
@@ -89,7 +89,7 @@ def tilt_subjects(rec: dict) -> set[str]:
 
 def test_a_tilt_with_no_fund_to_sell_is_recorded_as_no_trade_and_not_described_as_applied(ai):  # noqa: F811
     ai.approve("Utilities")  # the Report is negative on Utilities; C003 holds Utilities only inside SPY
-    tilt_for(ai, Utilities=-1.0)
+    tilt_for(ai, Utilities="full")
     rec = ai.run()
     e = tilt_entry(rec, "Utilities")
     assert e["allowed_pp"] == -1.0 and e["traded"] is False
@@ -104,17 +104,17 @@ def test_a_tilt_on_a_restricted_sector_is_recorded_as_no_trade_with_the_restrict
         db.add(RestrictionRow(client_id="C003", kind="sector", value="Information Technology"))
         db.commit()
     ai.approve("equity", "Information Technology")
-    tilt_for(ai, equity=2.0, Information_Technology=1.5)
+    tilt_for(ai, equity="full", Information_Technology="half")
     rec = ai.run()
     e = tilt_entry(rec, "Information Technology")
     assert e["traded"] is False and "Restriction" in e["no_trade_cause"]
     assert tilt_subjects(rec) == {"equity"} and tilt_entry(rec, "equity")["traded"] is True
-    assert "equity (+2.0 pp)" in rec["summary"] and "Information Technology (+1.5 pp)" not in rec["summary"]
+    assert "equity (+1.0 pp)" in rec["summary"] and "Information Technology (+1.0 pp)" not in rec["summary"]
 
 
 def test_every_trade_line_of_a_new_recommendation_has_a_reason(ai):  # noqa: F811
     ai.approve("equity", "Information Technology", "Utilities")
-    tilt_for(ai, equity=2.0, Information_Technology=1.5, Utilities=-1.0)
+    tilt_for(ai, equity="full", Information_Technology="half", Utilities="full")
     run_and_wait(ai.advisor)
     queue = ai.advisor.get("/api/queue").json()
     recs = [ai.advisor.get(url(item["portfolio_id"])).json()["recommendation"] for item in queue["items"]]
@@ -127,7 +127,7 @@ def test_an_asset_class_tilt_with_every_fund_restricted_is_recorded_as_no_trade_
         db.add_all(RestrictionRow(client_id="C003", kind="instrument", value=s) for s in ("SPY", "XLV", "XLP"))
         db.commit()
     ai.approve("equity")
-    tilt_for(ai, equity=2.0)
+    tilt_for(ai, equity="full")
     rec = ai.run()
     e = tilt_entry(rec, "equity")
     assert e["traded"] is False and "Restriction" in e["no_trade_cause"] and "SPY" in e["no_trade_cause"]

@@ -207,6 +207,7 @@ class RecommendationRow(Base):
     suitability_status: Mapped[str] = mapped_column(String)  # worst post-trade rule status
     suitability_json: Mapped[str] = mapped_column(Text)
     post_trade_drift_json: Mapped[str] = mapped_column(Text)
+    tilted_target_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # {asset class: percent}, when tilted
 
 
 class DecisionRow(Base):
@@ -329,7 +330,7 @@ class RecommendationTiltRow(Base):
     prompt_version: Mapped[str] = mapped_column(String)
     entries_json: Mapped[str] = mapped_column(
         Text
-    )  # [{subject_kind, subject, exposure_pct, proposed_pp, allowed_pp, clipped, reason, insight_ids}]
+    )  # [{subject_kind, subject, exposure_pct, sized_pp, allowed_pp, clipped, reason, insight_ids, neutral, choices}]
     dropped_json: Mapped[str] = mapped_column(Text)
 
 
@@ -443,6 +444,7 @@ def make_session_factory(url: str) -> sessionmaker:
     _add_exchange_graph_node(engine)
     _add_insight_chunk_id(engine)
     _make_narratives_append_only(engine)
+    _add_tilted_target(engine)
     return sessionmaker(engine, expire_on_commit=False)
 
 
@@ -463,6 +465,13 @@ def _move_holdings_to_tax_lots(engine: Engine) -> None:
         )
         conn.execute(text("ALTER TABLE holdings DROP COLUMN quantity"))
         conn.execute(text("ALTER TABLE holdings DROP COLUMN cost_basis_per_unit"))
+
+
+def _add_tilted_target(engine: Engine) -> None:
+    """An existing database predates the Tilted Target: afterwards every Recommendation has the column, empty for older ones."""
+    with engine.begin() as conn:
+        if "tilted_target_json" not in {c["name"] for c in inspect(conn).get_columns("recommendations")}:
+            conn.execute(text("ALTER TABLE recommendations ADD COLUMN tilted_target_json TEXT"))
 
 
 def _make_narratives_append_only(engine: Engine) -> None:

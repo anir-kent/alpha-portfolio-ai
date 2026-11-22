@@ -110,7 +110,7 @@ def test_propose_trade_lines_shows_the_recommendations_lines_and_post_trade_weig
 
 def test_suggest_research_tilt_shows_the_tilt_with_its_approved_insights_and_passages(app, login, ai):
     ai.approve("equity")
-    tilt_for(ai, equity=5.0)
+    tilt_for(ai, equity="full")
     rec = ai.run()
     script = serve(
         app, ScriptedModel(call("suggest_research_tilt", client_id="C003"), answer("Research favoured equity."))

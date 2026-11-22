@@ -280,7 +280,7 @@ class ModelCard(BaseModel):
     model: str
     llm_endpoint: str
     temperature: float | None  # None: not sent, the provider's default
-    tilt_bound_pp: float
+    tilt_bound_pp: dict[str, float]  # per Risk Profile
     current_prompt_versions: list[str]
     controls: list[str]
     assistant: AssistantCard
@@ -296,7 +296,7 @@ def model_card(db: Session, settings: Settings) -> ModelCard:
         controls=[
             "The deterministic engine owns every number and every compliance outcome; the LLM only explains and proposes (ADR-0001).",
             "Every claim needs a citation; Report quotes must appear on the cited page and numbers must match cited engine figures.",
-            "Research Tilts are clipped by the engine to the configured bound; only approved Insights can influence them.",
+            "The AI only chooses skip, half or full per Insight; the engine sizes every Research Tilt from its confidence and holds it to the Risk Profile's bound and the total cap. Only approved Insights can influence them.",
             "Ungrounded claims are flagged, kept out of memos and stay visible to the Advisor.",
             "A human accepts, modifies or rejects every Recommendation; nothing is executed.",
         ],

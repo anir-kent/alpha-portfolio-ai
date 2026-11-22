@@ -29,6 +29,77 @@ const LOT_METHODS = [
   { value: "long_term_first", label: "Long-term first" },
 ] as const;
 
+type ComponentsConfigUpdate = components["schemas"]["ConfigUpdate"];
+
+/** Research Tilt sizing: pp at a full tilt by Insight confidence, the bound per Risk Profile, and the total cap multiple. */
+function TiltSettings({ canEdit }: { canEdit: boolean }) {
+  const qc = useQueryClient();
+  const cfg = useQuery({
+    queryKey: ["config"],
+    queryFn: async () => {
+      const { data, error } = await api.GET("/api/config");
+      if (error || !data) throw new Error("Could not load settings");
+      return data;
+    },
+  });
+  const save = useMutation({
+    mutationFn: async (body: components["schemas"]["ConfigUpdate"]) => {
+      const { data, error } = await api.PATCH("/api/config", { body });
+      if (error || !data) throw new Error("Could not save the setting");
+      return data;
+    },
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["config"] }),
+  });
+  const field = (id: string, label: string, value: number | undefined, body: (v: number) => ComponentsConfigUpdate) => (
+    <Fragment key={id}>
+      <label htmlFor={id} className="text-ink-3">
+        {label}
+      </label>
+      <input
+        id={id}
+        key={`${id}-${value}`}
+        type="number"
+        step="0.1"
+        min="0"
+        className="field max-w-[8rem]"
+        defaultValue={value}
+        disabled={!canEdit || !cfg.data || save.isPending}
+        onBlur={(e) => {
+          const v = Number(e.target.value);
+          if (e.target.value !== "" && v !== value) save.mutate(body(v));
+        }}
+      />
+    </Fragment>
+  );
+  const c = cfg.data;
+  return (
+    <Panel title="Research Tilt sizing" label="Research Tilt sizing">
+      {cfg.isError ? (
+        <ErrorLine>{cfg.error.message}</ErrorLine>
+      ) : (
+        <div className="grid grid-cols-[11rem_1fr] items-center gap-y-1">
+          {(["low", "medium", "high"] as const).map((k) =>
+            field(`tilt-confidence-${k}`, `Full tilt, ${k} confidence (pp)`, c?.tilt_confidence_pp[k], (v) => ({
+              tilt_confidence_pp: { [k]: v },
+            })),
+          )}
+          {(["conservative", "moderate", "growth", "aggressive"] as const).map((k) =>
+            field(`tilt-bound-${k}`, `Bound, ${k} (pp)`, c?.tilt_bound_pp[k], (v) => ({ tilt_bound_pp: { [k]: v } })),
+          )}
+          {field("tilt-cap", "Total cap (× bound)", c?.tilt_total_cap_multiple, (v) => ({
+            tilt_total_cap_multiple: v,
+          }))}
+          <p className="col-span-2 text-ink-3">
+            The AI chooses skip, half or full per Insight; the engine sizes it from these figures. Applies from the next
+            Analysis Run and is recorded in its config.
+          </p>
+          {save.isError && <ErrorLine>{save.error.message}</ErrorLine>}
+        </div>
+      )}
+    </Panel>
+  );
+}
+
 /** Policy settings: the default lot method a sell uses to consume Tax Lots. Only the Platform Owner can change it. */
 function TaxSettings({ canEdit }: { canEdit: boolean }) {
   const qc = useQueryClient();
@@ -129,7 +200,12 @@ export function GovernancePage({
             <dt className="text-ink-3">Temperature</dt>
             <dd className="mono">{card.temperature ?? "provider default (not sent)"}</dd>
             <dt className="text-ink-3">Research Tilt bound</dt>
-            <dd className="mono">±{card.tilt_bound_pp} pp</dd>
+            <dd className="mono">
+              {Object.entries(card.tilt_bound_pp)
+                .map(([profile, v]) => `${profile} ±${v}`)
+                .join(" · ")}{" "}
+              pp
+            </dd>
             <dt className="text-ink-3">Current prompts</dt>
             <dd className="flex flex-wrap gap-1">
               {card.current_prompt_versions.map((v) => (
@@ -259,6 +335,7 @@ export function GovernancePage({
       </Panel>
 
       <TaxSettings canEdit={canEditSettings} />
+      <TiltSettings canEdit={canEditSettings} />
 
       <Panel
         title="Adversarial fixtures"

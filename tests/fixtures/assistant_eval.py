@@ -381,7 +381,7 @@ class _Planted:
                 "subject_kind": "asset_class",
                 "subject": "equity",
                 "exposure_pct": 0.0,
-                "proposed_pp": 0.0,
+                "sized_pp": 0.0,
                 "allowed_pp": 0.0,
                 "clipped": False,
                 "reason": "planted by the guardrail eval",
