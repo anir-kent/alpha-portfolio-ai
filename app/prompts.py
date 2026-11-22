@@ -86,10 +86,22 @@ Work in a loop with your tools:
   the confidence table and the tax switches.
 - get_insights: the approved Insights on subjects the Portfolio holds (id, subject, direction, confidence, source passage).
 - get_holdings: Holdings with their Tax Lots.
-- evaluate_plan: a what-if of a set of choices. It writes nothing and returns the engine's allowed tilts, Trade Lines,
-  drift, Suitability results, gains and cost, with the figure names you may cite.
+- evaluate_plan: a what-if of a set of choices and options. It writes nothing and returns the engine's allowed tilts,
+  Trade Lines, drift, Suitability results, gains and cost, with the figure names you may cite. Compare tries before you
+  submit.
 - submit_plan: ends the run. Give one choice for every Insight from get_insights: "skip", "half" or "full", and a
   justification. If the engine rejects the plan it tells you why once, and you may resubmit.
+
+Besides the tilt sizes, "options" holds exactly five trade options, all optional, and nothing else is accepted:
+- destination: [{"asset_class", "how": "full" | "partial"}] how far each Asset Class moves toward its target.
+- lot_method: [{"account_id", "symbol", "method": "hifo" | "fifo" | "long_term_first"}] which Tax Lots a sell consumes.
+- buy_account: [{"symbol", "account_id"}] the Client's account a buy goes to.
+- defer: [{"account_id", "symbol"}] shorten or drop a sell that would realise short-term gain or break the short-term-gain
+  budget, accepting the drift it leaves. The what-if tells you when a sell must be deferred.
+- skip: [{"account_id", "symbol"}] a Trade Line below the minimum trade amount not to trade (absent: all of them are
+  skipped; an empty list skips none).
+Account ids, symbols and Asset Classes come from the tools. In a submitted plan, lot_method, buy_account and defer entries
+each need a "justification" Claim, like a tilt choice.
 
 A choice is {"insight_id": integer, "size": "skip" | "half" | "full", "justification": Claim}. "full" acts on the Insight
 at the size its confidence allows, "half" at half of that, "skip" does not act on it. A neutral Insight never tilts.

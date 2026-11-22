@@ -373,3 +373,15 @@ def test_the_rule_based_path_also_keeps_the_plan_inside_the_short_term_gain_budg
     ev, choices = with_required_deferrals(inputs(short_term_gain_budget=5000.0), Choices())
     assert choices.defer == {("T", "SPY")} and ev.validation_errors == []
     assert 0 < ev.priced.realised_short_gain <= 5000.0
+
+
+def test_a_chosen_lot_method_and_a_chosen_buy_account_are_tax_choice_legs_on_their_lines():
+    choices = Choices(lot_method={("T", "SPY"): "fifo"}, buy_account={"AGG": "T"})
+    ev = evaluate(inputs(), choices)
+    (sell_leg,) = legs(by_symbol(ev, "sell")["SPY"], "tax_choice")
+    assert (sell_leg.choice, sell_leg.side, sell_leg.subject) == ("lot_method:fifo", "sell", "equity")
+    bought = [x for x in ev.lines if x.side == "buy" and x.symbol == "AGG"]
+    assert [x.account_id for x in bought] == ["T"] and [r.choice for r in legs(bought[0], "tax_choice")] == [
+        "account:T"
+    ]
+    assert not legs(evaluate(inputs()).lines[0], "tax_choice")  # the defaults add no tax-choice leg

@@ -24,14 +24,14 @@ from collections.abc import Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig
 from langgraph.graph import END, START, MessagesState, StateGraph
 from langgraph.runtime import Runtime
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, ConfigDict, ValidationError
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -45,6 +45,7 @@ from app.market_data import MarketData
 from app.prompts import REBALANCING_AGENT
 from app.research_tilt import Choice, Size
 from app.run_steps import RunStepReporter
+from app.tax_lots import LotMethod
 
 log = logging.getLogger(__name__)
 
@@ -74,12 +75,104 @@ class TiltChoiceArg(SizeChoice):
     justification: grounding.Claim
 
 
+class _Option(BaseModel):
+    """One entry of a trade option. A field the option does not define is a rejection, not something to ignore. The
+    justification is optional on the what-if; a submitted tax choice (lot method, account, defer) must carry one."""
+
+    model_config = ConfigDict(extra="forbid")
+    justification: grounding.Claim | None = None
+
+
+class DestinationOption(_Option):
+    asset_class: str
+    how: plan_engine.Destination
+
+
+class LotMethodOption(_Option):
+    account_id: str
+    symbol: str
+    method: LotMethod
+
+
+class BuyAccountOption(_Option):
+    symbol: str
+    account_id: str
+
+
+class LineOption(_Option):
+    """A Trade Line named by its account and symbol: to defer, or to skip."""
+
+    account_id: str
+    symbol: str
+
+
+class Options(BaseModel):
+    """The five trade options and nothing else. `skip` absent: every line below the minimum trade amount is skipped."""
+
+    model_config = ConfigDict(extra="forbid")
+    destination: list[DestinationOption] = []
+    lot_method: list[LotMethodOption] = []
+    buy_account: list[BuyAccountOption] = []
+    defer: list[LineOption] = []
+    skip: list[LineOption] | None = None
+
+    def choices(self, tilts: Sequence[Choice]) -> plan_engine.Choices:
+        return plan_engine.Choices(
+            tilts=tuple(tilts),
+            destination={o.asset_class: o.how for o in self.destination},
+            lot_method={(o.account_id, o.symbol): o.method for o in self.lot_method},
+            buy_account={o.symbol: o.account_id for o in self.buy_account},
+            defer=frozenset((o.account_id, o.symbol) for o in self.defer),
+            skip=None if self.skip is None else frozenset((o.account_id, o.symbol) for o in self.skip),
+        )
+
+    def used(self) -> bool:
+        return bool(self.destination or self.lot_method or self.buy_account or self.defer or self.skip is not None)
+
+    def tax_claims(self) -> dict[str, grounding.Claim]:
+        """The justification of each submitted tax choice, by the key a Trade Line's tax-choice reason resolves to."""
+        out: dict[str, grounding.Claim] = {}
+        for o in self.lot_method:
+            if o.justification:
+                out[f"lot_method:{o.account_id}:{o.symbol}"] = o.justification
+        for b in self.buy_account:
+            if b.justification:
+                out[f"account:{b.symbol}"] = b.justification
+        for d in self.defer:
+            if d.justification:
+                out[f"defer:{d.account_id}:{d.symbol}"] = d.justification
+        return out
+
+    def duplicates(self) -> list[str]:
+        """An option entry repeated for the same Trade Line, symbol or Asset Class: only one choice can apply."""
+        keys = [
+            *(("destination", o.asset_class) for o in self.destination),
+            *(("lot_method", o.account_id, o.symbol) for o in self.lot_method),
+            *(("buy_account", o.symbol) for o in self.buy_account),
+            *(("defer", o.account_id, o.symbol) for o in self.defer),
+        ]
+        return [f"Option {' '.join(k)}: given more than once" for k in sorted({k for k in keys if keys.count(k) > 1})]
+
+    def missing_justifications(self) -> list[str]:
+        return [
+            f"{what}: a tax choice needs a justification Claim"
+            for what, o in (
+                *((f"Lot method for {o.symbol} in {o.account_id}", o) for o in self.lot_method),
+                *((f"Account for {o.symbol}", o) for o in self.buy_account),
+                *((f"Defer {o.symbol} in {o.account_id}", o) for o in self.defer),
+            )
+            if o.justification is None
+        ]
+
+
 class EvaluateArgs(BaseModel):
     tilts: list[SizeChoice]
+    options: Options = Options()
 
 
 class SubmitArgs(BaseModel):
     tilts: list[TiltChoiceArg]
+    options: Options = Options()
 
 
 class NoArgs(BaseModel):
@@ -114,12 +207,13 @@ TOOLS = (
     ToolSpec("get_holdings", "Holdings with their Tax Lots.", NoArgs),
     ToolSpec(
         "evaluate_plan",
-        "What-if: the engine's result for a size (skip, half, full) per Insight id. Writes nothing.",
+        "What-if: the engine's result for a size (skip, half, full) per Insight id and the five trade options. Writes nothing.",
         EvaluateArgs,
     ),
     ToolSpec(
         "submit_plan",
-        "Terminal. Submit one choice per Insight, each with a justification Claim. The engine validates the plan.",
+        "Terminal. Submit one choice per Insight, each with a justification Claim, and any trade options (a tax choice "
+        "carries a Claim too). The engine validates the plan.",
         SubmitArgs,
     ),
 )
@@ -142,6 +236,7 @@ class AgentSpec:
 @dataclass
 class Submission:
     claims: dict[int, grounding.Claim]  # the justification of each Insight's choice
+    options: Options
     choices: plan_engine.Choices
     evaluation: plan_engine.PlanEvaluation
 
@@ -229,6 +324,7 @@ def _constraints(spec: AgentSpec) -> dict:
         "short_term_gain_budget": cfg.short_term_gain_budget,
         "default_lot_method": cfg.default_lot_method,
         "min_trade_amount": cfg.min_trade_amount,
+        "partial_destination_fraction": cfg.partial_destination_fraction,
     }
 
 
@@ -271,12 +367,17 @@ def _plan_errors(spec: AgentSpec, chosen: list[int], ev: plan_engine.PlanEvaluat
     return errors
 
 
-def _evaluate(spec: AgentSpec, choices: list[Choice]) -> tuple[plan_engine.PlanEvaluation, plan_engine.Choices]:
-    return plan_engine.with_required_deferrals(spec.inputs, plan_engine.Choices(tilts=tuple(choices)))
+def _evaluate(
+    spec: AgentSpec, tilts: list[Choice], options: Options
+) -> tuple[plan_engine.PlanEvaluation, plan_engine.Choices]:
+    """The engine's evaluation of exactly what the agent chose: nothing is deferred or skipped unless it said so, so a sell
+    that breaks the short-term-gain policy comes back as a validation error for the agent to answer with a defer."""
+    choices = options.choices(tilts)
+    return plan_engine.evaluate(spec.inputs, choices), choices
 
 
 def _what_if(spec: AgentSpec, args: EvaluateArgs) -> dict:
-    ev, _ = _evaluate(spec, [Choice(insight_id=c.insight_id, size=c.size) for c in args.tilts])
+    ev, _ = _evaluate(spec, [Choice(insight_id=c.insight_id, size=c.size) for c in args.tilts], args.options)
     research_tilt.record_trades(ev.tilt_entries, ev.lines, ev.blocked)
     priced = ev.priced
     entries = research_tilt.entry_dicts(ev.tilt_entries)
@@ -292,9 +393,16 @@ def _what_if(spec: AgentSpec, args: EvaluateArgs) -> dict:
         "tilted_target_pct": {c: round(w * 100, 2) for c, w in ev.tilted_target.items()} if ev.tilted_target else None,
         "trade_lines": [
             {k: x[k] for k in ("account_id", "symbol", "side", "quantity", "amount", "pct_of_portfolio", "cost")}
-            | {"reasons": [{k: r[k] for k in ("kind", "subject", "side", "quantity")} for r in x["reasons"]]}
+            | {
+                "reasons": [
+                    {k: r[k] for k in ("kind", "subject", "side", "quantity", "choice") if k in r} for r in x["reasons"]
+                ]
+            }
             for x in priced.trade_lines
         ],
+        "skipped": ev.skipped,
+        "deferred": ev.deferred,
+        "buy_placement": ev.placement,
         "post_trade_drift": priced.post_trade_drift,
         "suitability": {r.rule_id: r.status for r in priced.suitability},
         "approval_steps": ev.approval.required_steps if ev.approval else [],
@@ -318,16 +426,30 @@ def _submit(context: AgentContext, args: SubmitArgs) -> tuple[str, bool]:
     """Validate the plan by re-running the evaluation from its choices. Returns the tool's reply and whether the run ends."""
     spec, run = context.spec, context.run
     choices = [Choice(insight_id=c.insight_id, size=c.size, reason=c.justification.text[:500]) for c in args.tilts]
-    ev, used = _evaluate(spec, choices)
-    errors = _plan_errors(spec, [c.insight_id for c in args.tilts], ev)
+    ev, used = _evaluate(spec, choices, args.options)
+    errors = (
+        _plan_errors(spec, [c.insight_id for c in args.tilts], ev)
+        + args.options.duplicates()
+        + args.options.missing_justifications()
+    )
     if not errors:
         claims = {c.insight_id: c.justification for c in reversed(args.tilts)}
-        run.submission = Submission(claims, used, ev)
+        run.submission = Submission(claims, args.options, used, ev)
         return _json({"accepted": True}), True
+    return _reject(run, errors)
+
+
+def _reject(run: AgentRun, errors: list[str]) -> tuple[str, bool]:
+    """The engine's rejection of a plan: the first goes back to the agent for one resubmission, the second ends the run."""
     run.rejections.append(errors)
     if len(run.rejections) == 1:
         return _json({"accepted": False, "reasons": errors, "note": "You may resubmit once."}), False
     return _json({"accepted": False, "reasons": errors}), True
+
+
+def _option_error(error: Any) -> str:
+    where = ".".join(str(part) for part in error["loc"][1:])
+    return f"Option {where}: {error['msg']} (the options are destination, lot_method, buy_account, defer and skip)"
 
 
 def _call_tool(context: AgentContext, name: str, args: dict) -> tuple[str, bool]:
@@ -339,6 +461,8 @@ def _call_tool(context: AgentContext, name: str, args: dict) -> tuple[str, bool]
     try:
         parsed = TOOL_ARGS[name].model_validate(args)
     except ValidationError as e:
+        if name == "submit_plan" and all(x["loc"][0] == "options" for x in e.errors()):  # an unknown option or value
+            return _reject(context.run, [_option_error(x) for x in e.errors(include_url=False)])
         return f"Error: invalid arguments for {name}: {e.errors(include_url=False, include_context=False)}", False
     handlers: dict[str, Callable[[], dict]] = {
         "get_portfolio": lambda: _portfolio(spec),
@@ -492,17 +616,44 @@ def _fallback_reason(result: AgentResult) -> str | None:
     return FALLBACK_REASONS[result.ending]
 
 
-def _with_justifications(lines: list[dict], by_insight: dict[int, dict]) -> list[dict]:
-    """Each tilt reason of a Trade Line carries the justification of every choice behind it, grounded or flagged."""
+def _tax_choice_key(line: dict, reason: dict) -> str:
+    """The key of the submitted tax choice a tax-choice reason of `line` records (see `Options.tax_claims`)."""
+    option, _, _ = reason.get("choice", "").partition(":")
+    at = f"{line['account_id']}:{line['symbol']}"
+    return {"lot_method": f"lot_method:{at}", "account": f"account:{line['symbol']}", "defer": f"defer:{at}"}.get(
+        option, ""
+    )
+
+
+def _with_justifications(lines: list[dict], by_insight: dict[int, dict], by_tax_choice: dict[str, dict]) -> list[dict]:
+    """Each tilt reason of a Trade Line carries the justification of every choice behind it, and each tax-choice reason
+    that of the choice it records, grounded or flagged."""
     out = []
     for line in lines:
         reasons = []
         for reason in line["reasons"]:
             if reason["kind"] == "tilt":
                 reason = {**reason, "claims": [by_insight[i] for i in reason["insight_ids"] if i in by_insight]}
+            elif reason["kind"] == "tax_choice" and (claim := by_tax_choice.get(_tax_choice_key(line, reason))):
+                reason = {**reason, "claims": [claim]}
             reasons.append(reason)
         out.append({**line, "reasons": reasons})
     return out
+
+
+def _options_record(options: Options) -> dict:
+    """The trade options of a plan as the plan-validated event records them: values only, no Claims."""
+    return {
+        "destination": [{"asset_class": o.asset_class, "how": o.how} for o in options.destination],
+        "lot_method": [
+            {"account_id": o.account_id, "symbol": o.symbol, "method": o.method} for o in options.lot_method
+        ],
+        "buy_account": [{"symbol": o.symbol, "account_id": o.account_id} for o in options.buy_account],
+        "defer": [{"account_id": o.account_id, "symbol": o.symbol} for o in options.defer],
+        "skip": None
+        if options.skip is None
+        else [{"account_id": o.account_id, "symbol": o.symbol} for o in options.skip],
+    }
 
 
 def conclude(db: Session, spec: AgentSpec, result: AgentResult, *, run_id: int) -> bool:
@@ -574,7 +725,7 @@ def conclude(db: Session, spec: AgentSpec, result: AgentResult, *, run_id: int) 
         return False
     research_tilt.record_trades(ev.tilt_entries, ev.lines, ev.blocked)
     entries = research_tilt.entry_dicts(ev.tilt_entries)
-    no_action = not any(e["allowed_pp"] for e in entries)
+    no_action = not any(e["allowed_pp"] for e in entries) and not submission.options.used()
     new = recommendations.version_row(
         rule.client_id,
         rule.run_id,
@@ -609,7 +760,9 @@ def conclude(db: Session, spec: AgentSpec, result: AgentResult, *, run_id: int) 
             "dropped": ev.dropped,
             "options": {
                 "tilts": [{"insight_id": c.insight_id, "size": c.size} for c in submission.choices.tilts],
-                "defer": [{"account_id": a, "symbol": s} for a, s in sorted(submission.choices.defer)],
+                **_options_record(submission.options),
+                "deferred": ev.deferred,
+                "skipped": ev.skipped,
             },
             "rejection_reasons": result.run.rejections,
         },
@@ -631,7 +784,13 @@ def conclude(db: Session, spec: AgentSpec, result: AgentResult, *, run_id: int) 
         )
     )
     db.flush()
-    check_id, checked = grounding.validate(db, new, [submission.claims[i] for i in order])
+    tax_claims = submission.options.tax_claims()
+    check_id, checked = grounding.validate(db, new, [*(submission.claims[i] for i in order), *tax_claims.values()])
+    checked, tax_checked = checked[: len(order)], checked[len(order) :]
+    by_tax_choice = {
+        key: {"text": r.text, "grounded": r.grounded, "issues": [i.message for i in r.issues]}
+        for key, r in zip(tax_claims, tax_checked, strict=True)
+    }
     by_insight = {
         insight_id: {
             "insight_id": insight_id,
@@ -645,7 +804,7 @@ def conclude(db: Session, spec: AgentSpec, result: AgentResult, *, run_id: int) 
     for e in entries:
         for c in e["choices"]:
             c["claim"] = {k: by_insight[c["insight_id"]][k] for k in ("text", "grounded", "issues")}
-    new.trade_lines_json = json.dumps(_with_justifications(json.loads(new.trade_lines_json), by_insight))
+    new.trade_lines_json = json.dumps(_with_justifications(json.loads(new.trade_lines_json), by_insight, by_tax_choice))
     tilt_row = db.get_one(RecommendationTiltRow, new.id)
     tilt_row.entries_json = json.dumps(entries)
     recommendations.supersede(

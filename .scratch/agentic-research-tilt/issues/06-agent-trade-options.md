@@ -6,10 +6,10 @@ See spec: The agent (Tools); The plan engine.
 
 **Blocked by:** 05
 
-**Status:** ready-for-agent
+**Status:** resolved
 
-- [ ] The what-if and submit tools accept the five options and nothing else
-- [ ] The agent's chosen options are reflected in the validated Recommendation's Trade Lines, gain split, cost and drift
-- [ ] Tax-choice reasons with their Claims appear on the affected Trade Lines
-- [ ] An unknown option or value is rejected with a reason and counts toward the one resubmission
-- [ ] Seam-1 tests with a scripted agent cover each option, including a short-term-gain deferral that leaves drift, and a rejected option
+- [x] The what-if and submit tools accept the five options and nothing else
+- [x] The agent's chosen options are reflected in the validated Recommendation's Trade Lines, gain split, cost and drift
+- [x] Tax-choice reasons with their Claims appear on the affected Trade Lines
+- [x] An unknown option or value is rejected with a reason and counts toward the one resubmission
+- [x] Seam-1 tests with a scripted agent cover each option, including a short-term-gain deferral that leaves drift, and a rejected option

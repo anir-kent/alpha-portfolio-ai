@@ -5943,15 +5943,29 @@
       "ReasonClaimOut": {
         "properties": {
           "insight_id": {
-            "type": "integer",
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
             "title": "Insight Id"
           },
           "size": {
-            "type": "string",
-            "enum": [
-              "skip",
-              "half",
-              "full"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "skip",
+                  "half",
+                  "full"
+                ]
+              },
+              {
+                "type": "null"
+              }
             ],
             "title": "Size"
           },
@@ -5973,8 +5987,6 @@
         },
         "type": "object",
         "required": [
-          "insight_id",
-          "size",
           "text",
           "grounded",
           "issues"
@@ -7648,6 +7660,11 @@
             },
             "type": "array",
             "title": "Insight Ids"
+          },
+          "choice": {
+            "type": "string",
+            "title": "Choice",
+            "default": ""
           },
           "claims": {
             "items": {

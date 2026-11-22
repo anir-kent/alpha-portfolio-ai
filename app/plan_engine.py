@@ -270,6 +270,7 @@ def evaluate(inp: PlanInputs, choices: Choices = Choices()) -> PlanEvaluation:  
         if key not in sells:
             errors.append(f"Defer {key[1]} in {key[0]}: not a sell in this plan")
     lines, deferred = _defer(lines, rows, inp, methods, choices.defer & sells)
+    lines = _tax_choice_legs(lines, choices, market)
 
     # price, judge, and check the short-term-gain policy
     ctx = suitability.ClientContext(inp.risk_profile, inp.horizon_years, inp.liquidity_needs_pct, inp.restrictions)
@@ -308,6 +309,29 @@ def with_required_deferrals(inp: PlanInputs, choices: Choices) -> tuple[PlanEval
         return ev, choices
     tight = replace(choices, defer=choices.defer | frozenset(ev.short_term_excess))
     return evaluate(inp, tight), tight
+
+
+def _tax_choice_legs(lines: list[TradeLine], choices: Choices, market: MarketData) -> list[TradeLine]:
+    """Each sell with a lot method the chooser set, and each buy it placed, carries a tax-choice leg saying so."""
+    out = []
+    for line in lines:
+        choice = ""
+        if line.side == "sell" and (line.account_id, line.symbol) in choices.lot_method:
+            choice = f"lot_method:{choices.lot_method[(line.account_id, line.symbol)]}"
+        elif line.side == "buy" and choices.buy_account.get(line.symbol) == line.account_id:
+            choice = f"account:{line.account_id}"
+        if choice:
+            leg = Reason(
+                "tax_choice",
+                "asset_class",
+                market.instrument(line.symbol).asset_class,
+                line.side,
+                line.quantity,
+                choice=choice,
+            )
+            line = replace(line, reasons=(*line.reasons, leg))
+        out.append(line)
+    return out
 
 
 def _describe(line: TradeLine, market: MarketData, cause: str) -> dict:
@@ -377,7 +401,7 @@ def _defer(
         left = line.quantity - keep
         if left:
             cls = row["asset_class"]
-            leg = Reason("tax_choice", "asset_class", cls, "buy", left)
+            leg = Reason("tax_choice", "asset_class", cls, "buy", left, choice="defer")
             if keep:
                 out.append(replace(line, quantity=keep, reasons=(*line.reasons, leg)))
             deferred.append({**_describe(line, inp.market, "short-term gain"), "kept": keep, "deferred": left})

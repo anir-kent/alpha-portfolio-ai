@@ -42,6 +42,7 @@ class Reason:
     side: Side
     quantity: int
     insight_ids: tuple[int, ...] = ()
+    choice: str = ""  # a tax choice's option and value: "lot_method:fifo", "account:C003-TA", "defer"
 
     def as_dict(self) -> dict:
         return {
@@ -51,6 +52,7 @@ class Reason:
             "side": self.side,
             "quantity": self.quantity,
             "insight_ids": list(self.insight_ids),
+            **({"choice": self.choice} if self.choice else {}),
         }
 
 

@@ -9,7 +9,7 @@ import json
 import pytest
 from sqlalchemy import select
 
-from app.db import AuditEventRow, LlmExchangeRow, RecommendationRow
+from app.db import AuditEventRow, HoldingRow, LlmExchangeRow, RecommendationRow, TaxLotRow
 from tests.fake_chat import ChatRequest, call
 from tests.runs import start_and_wait
 from tests.test_ai_recommendations import ai, audit_events, claim_for, equity_buy_pct, scripted_agent, tilt_for  # noqa: F401
@@ -287,3 +287,232 @@ def test_the_old_single_call_tilt_step_is_gone(app, ai):
     with app.state.session_factory() as db:
         types = set(db.scalars(select(AuditEventRow.type)))
     assert not types & {"research_tilt_proposed", "research_tilt_applied"}
+
+
+# --- the five trade options ---------------------------------------------------------------------------------------------
+#
+# C003's plan (growth-style drift): sell SGOV in C003-TX (cash, one long-term lot), buy AGG and SHY in C003-TA (bonds).
+
+
+def options_agent(options, *, what_if=None, sizes=None, justify=claim_for):
+    """A Rebalancing Agent script: read the Insights, optionally run a what-if of `what_if` options (kept in `seen`), then
+    submit `options` with a size per subject. `options` may be a function of the offered Insights, to attach Claims. The
+    script runs for every Portfolio the run gives an agent, so what it saw is kept per Portfolio id in `seen`."""
+    seen: dict = {}
+
+    def reply(request: ChatRequest):
+        returned = request.tool_returns
+        if "get_portfolio" not in returned:
+            return call("get_portfolio")
+        mine = seen.setdefault(json.loads(str(returned["get_portfolio"]))["portfolio_id"], {})
+        if "get_insights" not in returned:
+            return call("get_insights")
+        offered = json.loads(str(returned["get_insights"]))["insights"]
+        tilts = [
+            {"insight_id": i["id"], "size": (sizes or {}).get(i["subject"].replace(" ", "_"), "skip")} for i in offered
+        ]
+        if what_if is not None and "evaluate_plan" not in returned:
+            return call("evaluate_plan", tilts=tilts, options=what_if)
+        if "evaluate_plan" in returned:
+            mine["what_if"] = json.loads(str(returned["evaluate_plan"]))
+        submitted = [{**t, "justification": justify(i)} for t, i in zip(tilts, offered, strict=True)]
+        return call("submit_plan", tilts=submitted, options=options(offered[0]) if callable(options) else options)
+
+    reply.seen = seen  # type: ignore[attr-defined]
+    return reply
+
+
+def line_of(rec, symbol, account="C003-TX"):
+    return next((x for x in rec["trade_lines"] if x["symbol"] == symbol and x["account_id"] == account), None)
+
+
+def tax_reasons(line):
+    return [r for r in line["reasons"] if r["kind"] == "tax_choice"]
+
+
+def set_lot(app, account, symbol, acquired, cost):
+    """Make a Holding's only Tax Lot a recent one, so selling it realises short-term gain."""
+    with app.state.session_factory() as db:
+        holding = db.scalars(
+            select(HoldingRow).where(HoldingRow.account_id == account, HoldingRow.symbol == symbol)
+        ).one()
+        lot = db.scalars(select(TaxLotRow).where(TaxLotRow.holding_id == holding.id)).one()
+        lot.acquired, lot.cost_per_unit = acquired, cost
+        db.commit()
+
+
+def test_a_partial_destination_trades_less_than_full_and_the_what_if_shows_it_first(app, ai):
+    ai.approve("equity")
+    partial = {"destination": [{"asset_class": "bond", "how": "partial"}, {"asset_class": "cash", "how": "partial"}]}
+    script = options_agent(partial, what_if=partial)
+    ai.stub.agent = script
+    _, rec = run_c003(ai)
+    full = script.seen["C003"]["what_if"]
+    assert rec["source"] == "agent" and full["validation_errors"] == []
+    sold = line_of(rec, "SGOV")
+    assert sold["amount"] == next(x for x in full["trade_lines"] if x["symbol"] == "SGOV")["amount"]  # what-if = result
+    assert sold["amount"] < 937_514.05  # the full move to target was 937,514
+    bond = next(d for d in rec["post_trade_drift"] if d["asset_class"] == "bond")
+    assert abs(bond["signed_pp"]) > 0.5  # a partial destination stops short of the target, inside the band
+
+
+def test_a_lot_method_choice_is_a_tax_choice_reason_with_its_claim_on_the_sell(app, ai):
+    ai.approve("equity")
+    ai.stub.agent = options_agent(
+        lambda insight: {
+            "lot_method": [
+                {"account_id": "C003-TX", "symbol": "SGOV", "method": "fifo", "justification": claim_for(insight)}
+            ]
+        }
+    )
+    _, rec = run_c003(ai)
+    (reason,) = tax_reasons(line_of(rec, "SGOV"))
+    assert reason["choice"] == "lot_method:fifo" and reason["side"] == "sell"
+    assert reason["claims"][0]["grounded"] is True and reason["claims"][0]["issues"] == []
+    assert rec["realised_long_gain"] > 0 and rec["realised_short_gain"] == 0  # the gain split is the engine's
+    (validated,) = audit_events(app, rec["id"], "rebalancing_plan_validated")
+    options = json.loads(validated.payload_json)["options"]
+    assert options["lot_method"] == [{"account_id": "C003-TX", "symbol": "SGOV", "method": "fifo"}]
+
+
+def test_a_buy_account_choice_moves_the_buy_and_a_flagged_claim_stays_visible(ai):
+    ai.approve("equity")
+
+    def option(insight):
+        weak = {**claim_for(insight), "text": "Taxable is better by 12%.", "citations": []}
+        return {"buy_account": [{"symbol": "SHY", "account_id": "C003-TX", "justification": weak}]}
+
+    ai.stub.agent = options_agent(option)
+    _, rec = run_c003(ai)
+    assert line_of(rec, "SHY", "C003-TA") is None  # moved out of the tax-advantaged account
+    moved = line_of(rec, "SHY", "C003-TX")
+    assert moved["side"] == "buy"
+    (reason,) = tax_reasons(moved)
+    assert reason["choice"] == "account:C003-TX"
+    assert reason["claims"][0]["grounded"] is False and reason["claims"][0]["issues"]
+
+
+def test_a_short_term_gain_over_the_budget_is_deferred_by_shortening_the_sell_and_leaves_drift(app, ai, login):
+    ai.approve("equity")
+    set_lot(app, "C003-TX", "SGOV", "2026-09-01", 90.0)  # gain 10.43 a unit, all short-term
+    assert login("platform_owner").patch("/api/config", json={"short_term_gain_budget": 50_000}).status_code == 200
+    sells = lambda insight: {  # noqa: E731
+        "defer": [{"account_id": "C003-TX", "symbol": "SGOV", "justification": claim_for(insight)}]
+    }
+    script = options_agent(sells, what_if={})
+    ai.stub.agent = script
+    _, rec = run_c003(ai)
+    assert any("defer it" in e for e in script.seen["C003"]["what_if"]["validation_errors"])  # told, not silently fixed
+    assert rec["source"] == "agent" and rec["realised_short_gain"] <= 50_000
+    sold = line_of(rec, "SGOV")
+    assert 0 < sold["quantity"] < 9335  # shortened
+    (reason,) = tax_reasons(sold)
+    assert reason["choice"] == "defer" and reason["claims"][0]["grounded"] is True
+    cash = next(d for d in rec["post_trade_drift"] if d["asset_class"] == "cash")
+    assert cash["status"] != "ok"  # the deferred units leave cash overweight
+
+
+def test_a_short_term_sell_the_agent_does_not_defer_is_rejected_not_silently_fixed(app, ai, login):
+    ai.approve("equity")
+    set_lot(app, "C003-TX", "SGOV", "2026-09-01", 90.0)
+    assert login("platform_owner").patch("/api/config", json={"allow_short_term_gains": False}).status_code == 200
+    ai.stub.agent = options_agent({})
+    _, rec = run_c003(ai)
+    assert rec["source"] == "rule_based_fallback"  # the rule-based plan defers; the undeferred agent plan failed twice
+    (validated,) = audit_events(app, rec["id"], "rebalancing_plan_validated")
+    reasons = json.loads(validated.payload_json)["rejection_reasons"]
+    assert len(reasons) == 2 and any("defer it" in r for batch in reasons for r in batch)
+
+
+def test_dropping_a_sell_wholly_is_a_valid_deferral_recorded_on_the_event(app, ai, login):
+    ai.approve("equity")
+    set_lot(app, "C003-TX", "SGOV", "2026-09-01", 90.0)
+    assert login("platform_owner").patch("/api/config", json={"allow_short_term_gains": False}).status_code == 200
+    ai.stub.agent = options_agent(
+        lambda insight: {"defer": [{"account_id": "C003-TX", "symbol": "SGOV", "justification": claim_for(insight)}]}
+    )
+    _, rec = run_c003(ai)
+    assert rec["source"] == "agent" and line_of(rec, "SGOV") is None and rec["realised_short_gain"] == 0
+    (validated,) = audit_events(app, rec["id"], "rebalancing_plan_validated")
+    (deferred,) = json.loads(validated.payload_json)["options"]["deferred"]
+    assert (deferred["symbol"], deferred["kept"], deferred["cause"]) == ("SGOV", 0, "short-term gain")
+
+
+def test_skip_chooses_which_lines_below_the_minimum_trade_amount_go_untraded(app, ai, login):
+    ai.approve("equity")
+    # 400,000 makes the 351,337 SHY buy a "small" line; absent a skip option it is skipped, an empty one trades it
+    assert login("platform_owner").patch("/api/config", json={"min_trade_amount": 400_000}).status_code == 200
+    ai.stub.agent = options_agent({}, what_if={})
+    _, default = run_c003(ai)
+    assert line_of(default, "SHY", "C003-TA") is None
+    ai.stub.agent = options_agent({"skip": []})
+    _, kept = run_c003(ai)
+    assert line_of(kept, "SHY", "C003-TA") is not None
+
+
+@pytest.mark.parametrize(
+    "bad,reason",
+    [
+        ({"leverage": [{"symbol": "SPY"}]}, "Option leverage"),
+        ({"destination": [{"asset_class": "bond", "how": "quarter"}]}, "Option destination.0.how"),
+        ({"lot_method": [{"account_id": "C003-TX", "symbol": "SGOV", "method": "lifo"}]}, "Option lot_method.0.method"),
+        ({"defer": [{"account_id": "C003-TX", "symbol": "SGOV", "amount": 5}]}, "Option defer.0.amount"),
+    ],
+    ids=["unknown_option", "bad_destination", "bad_lot_method", "unknown_field"],
+)
+def test_an_unknown_option_or_value_is_rejected_with_a_reason_and_uses_the_resubmission(app, ai, bad, reason):
+    ai.approve("equity")
+    attempts = []
+
+    def agent(request):
+        attempts.append(request.tool_returns.get("submit_plan"))
+        good = request.tool_returns.get("submit_plan") is not None
+        return options_agent({} if good else bad)(request)
+
+    ai.stub.agent = agent
+    _, rec = run_c003(ai)
+    rejection = next(json.loads(str(x)) for x in attempts if x)
+    assert rejection["accepted"] is False and rejection["reasons"][0].startswith(reason)
+    assert rec["source"] == "agent"  # the resubmission was the one it was allowed
+    (validated,) = audit_events(app, rec["id"], "rebalancing_plan_validated")
+    assert json.loads(validated.payload_json)["rejection_reasons"][0][0].startswith(reason)
+
+
+def test_two_rejected_option_submissions_are_a_fallback(app, ai):
+    ai.approve("equity")
+    ai.stub.agent = options_agent({"destination": [{"asset_class": "bond", "how": "quarter"}]})
+    _, rec = run_c003(ai)
+    assert rec["source"] == "rule_based_fallback"
+    (validated,) = audit_events(app, rec["id"], "rebalancing_plan_validated")
+    assert len(json.loads(validated.payload_json)["rejection_reasons"]) == 2
+
+
+def test_a_tax_choice_without_a_justification_is_rejected(app, ai):
+    ai.approve("equity")
+    ai.stub.agent = options_agent({"lot_method": [{"account_id": "C003-TX", "symbol": "SGOV", "method": "fifo"}]})
+    _, rec = run_c003(ai)
+    (validated,) = audit_events(app, rec["id"], "rebalancing_plan_validated")
+    assert "needs a justification" in json.loads(validated.payload_json)["rejection_reasons"][0][0]
+
+
+def test_an_option_naming_something_that_is_not_in_the_plan_is_a_validation_reason(app, ai):
+    ai.approve("equity")
+    ai.stub.agent = options_agent(
+        lambda insight: {
+            "lot_method": [
+                {"account_id": "C003-TX", "symbol": "NOPE", "method": "fifo", "justification": claim_for(insight)}
+            ]
+        }
+    )
+    _, rec = run_c003(ai)
+    (validated,) = audit_events(app, rec["id"], "rebalancing_plan_validated")
+    assert "NOPE" in json.loads(validated.payload_json)["rejection_reasons"][0][0]
+
+
+def test_an_option_given_twice_for_the_same_target_is_rejected(app, ai):
+    ai.approve("equity")
+    twice = [{"asset_class": "bond", "how": "partial"}, {"asset_class": "bond", "how": "full"}]
+    ai.stub.agent = options_agent({"destination": twice})
+    _, rec = run_c003(ai)
+    (validated,) = audit_events(app, rec["id"], "rebalancing_plan_validated")
+    assert "given more than once" in json.loads(validated.payload_json)["rejection_reasons"][0][0]

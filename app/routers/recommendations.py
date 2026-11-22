@@ -35,14 +35,15 @@ class TradeLineReasonOut(BaseModel):
     side: Side
     quantity: int
     insight_ids: list[int]
-    claims: list["ReasonClaimOut"] = []  # a tilt leg: the agent's justification for each choice behind it
+    choice: str = ""  # a tax-choice leg: the option and value chosen ("lot_method:fifo", "account:C003-TA", "defer")
+    claims: list["ReasonClaimOut"] = []  # a tilt or tax-choice leg: the agent's justification of the choice behind it
 
 
 class ReasonClaimOut(BaseModel):
     """The Rebalancing Agent's justification of one choice, after the Grounded check: shown flagged when it failed."""
 
-    insight_id: int
-    size: Literal["skip", "half", "full"]
+    insight_id: int | None = None  # a tilt choice's Insight; none for a tax choice
+    size: Literal["skip", "half", "full"] | None = None
     text: str
     grounded: bool
     issues: list[str]
